@@ -2,8 +2,13 @@ local _, CN = ...
 local W, L, P = CN.widgets, CN.L, CN.talents
 
 function CN:ShowNoteBuilds()
+    if self.LogFunction then self:LogFunction('CN.ShowNoteBuilds','CALL',
+        {noteOpen=self.notebook and self.notebook:IsShown() or false}) end
     local note = self.notebook
-    if not note or not note:IsShown() then return end
+    if not note or not note:IsShown() then
+        if self.LogFunction then self:LogFunction('CN.ShowNoteBuilds','FAIL',{reason='unavailable'}) end
+        return
+    end
     if not self.noteBuildsWindow then
         local f = CreateFrame('Frame','ElvUICharNotesBuilds',UIParent)
         f:SetSize(680,470)
@@ -123,4 +128,6 @@ function CN:ShowNoteBuilds()
         f:Hide()
     end
     self.noteBuildsWindow.open()
+    if self.LogFunction then self:LogFunction('CN.ShowNoteBuilds','RETURN',
+        {success=true,buildNodes=#note.builds}) end
 end

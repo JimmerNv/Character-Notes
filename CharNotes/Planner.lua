@@ -1,5 +1,8 @@
 local _, CN = ...
 local W, L, P = CN.widgets, CN.L, CN.talents
+local function trace(method,phase,params)
+    if CN.LogFunction then CN:LogFunction(method,phase,params) end
+end
 
 local function className(token)
     return LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token] or token
@@ -57,6 +60,9 @@ local function status(f,text)
 end
 
 local function accept(f,build)
+    local nodeCount=0
+    for _ in pairs(build.ranks or {}) do nodeCount=nodeCount+1 end
+    trace('Planner.AcceptBuild','CALL',{class=build.class,buildNodes=nodeCount,fromNote=f.note~=nil})
     f.build = build
     f.drafts[build.class] = build
     if f.note then
@@ -64,6 +70,7 @@ local function accept(f,build)
     end
     status(f)
     f:Refresh()
+    trace('Planner.AcceptBuild','RETURN',{class=build.class,success=true})
 end
 
 local function talentClick(button, key)
@@ -251,6 +258,131 @@ local function templates(f)
     f.library.open()
 end
 
+-- An independent confirmation dialog keeps the actual talent mutation away
+-- from editing a saved build or opening its planner.
+local function transferWindow(f)
+    if f.transfer then return f.transfer end
+    local d = CreateFrame('Frame','ElvUICharNotesTalentTransfer',UIParent)
+    d:SetSize(610,475)
+    d:SetPoint('CENTER')
+    d:SetFrameStrata('FULLSCREEN_DIALOG')
+    d:SetClampedToScreen(true)
+    d:EnableMouse(true)
+    W.backdrop(d)
+    d:Hide()
+    d.title = W.caption(d,L.TRANSFER_TITLE,20,-18,16)
+    local x = W.button(d,'X',26,26,function() d:Hide() end)
+    x:SetPoint('TOPRIGHT',-13,-12)
+    local help = W.caption(d,L.TRANSFER_HINT,20,-52,11)
+    help:SetWidth(570)
+    help:SetJustifyH('LEFT')
+
+    local box = CreateFrame('ScrollFrame',nil,d)
+    box:SetSize(570,302)
+    box:SetPoint('TOPLEFT',20,-104)
+    W.backdrop(box)
+    box:EnableMouseWheel(true)
+    local child = CreateFrame('Frame',nil,box)
+    child:SetSize(555,302)
+    box:SetScrollChild(child)
+    local details = W.label(child,'',12)
+    details:SetPoint('TOPLEFT',10,-10)
+    details:SetWidth(530)
+    details:SetJustifyH('LEFT')
+    details:SetJustifyV('TOP')
+    box:SetScript('OnMouseWheel',function(self,delta)
+        local max = math.max(0,(child:GetHeight() or 0)-(self:GetHeight() or 0))
+        self:SetVerticalScroll(math.max(0,math.min(max,(self:GetVerticalScroll() or 0)-delta*36)))
+    end)
+    local message = W.caption(d,'',20,-416,11)
+    message:SetWidth(570)
+    message:SetJustifyH('LEFT')
+    local plan, armed
+    local apply
+    apply = W.action(d,L.TRANSFER_APPLY,228,20,-436,function()
+        trace('Planner.TransferConfirm','CALL',{class=f.build and f.build.class,
+            steps=plan and #plan.steps or 0,confirm=armed})
+        if not plan or #plan.steps==0 then
+            trace('Planner.TransferConfirm','FAIL',{reason='nothing'})
+            return
+        end
+        if not armed then
+            armed = true
+            apply:SetText(L.TRANSFER_CONFIRM)
+            message:SetText(L.TRANSFER_CONFIRM_HINT)
+            trace('Planner.TransferConfirm','RETURN',{result='pending'})
+            return
+        end
+        armed = false
+        apply:SetText(L.TRANSFER_APPLY)
+        local ok, why, count = P.applyTransfer(f.model,f.build,plan)
+        trace('Planner.TransferConfirm',ok and 'RETURN' or 'FAIL',
+            {class=f.build and f.build.class,reason=ok and 'staged' or why,points=count})
+        plan = nil -- never allow an old preview to be applied twice
+        if ok then
+            message:SetText(L.TRANSFER_SUBMITTED:format(count))
+            apply:Disable()
+            if CN.LogEvent then CN:LogEvent('TALENT_APPLY_CLICKED','class=' .. tostring(f.build.class)) end
+        else
+            message:SetText(L.TRANSFER_FAILED:format(L['TRANSFER_REASON_' .. string.upper(tostring(why))] or L.TRANSFER_REASON_API))
+            apply:Disable()
+        end
+    end)
+    W.action(d,L.CLOSE,160,427,-436,function() d:Hide() end)
+    local function describe(step)
+        local node = f.model.nodes[step.node]
+        local name = '?'
+        if node then
+            for _, entry in ipairs(node.entries) do
+                if entry.id == step.entry then name = entryInfo(entry); break end
+            end
+        end
+        local tree = node and f.model.trees[node.tree]
+        return L.TRANSFER_LINE:format(tree and tree.name or '?', name,step.previous,step.rank)
+    end
+    d.open = function()
+        trace('Planner.TransferWindow','CALL',{class=f.build and f.build.class,modelReady=f.model~=nil})
+        armed = false
+        apply:SetText(L.TRANSFER_APPLY)
+        plan = nil
+        if not f.model or not P.valid(f.model, f.build) then
+            message:SetText(L.INVALID_BUILD)
+            details:SetText(L.INVALID_BUILD)
+            apply:Disable()
+        else
+            local proposed, why = P.previewTransfer(f.model, f.build)
+            if not proposed then
+                details:SetText(L['TRANSFER_REASON_' .. string.upper(tostring(why))] or L.TRANSFER_REASON_API)
+                message:SetText(L.TRANSFER_CANNOT)
+                apply:Disable()
+            else
+                plan = proposed
+                local lines = {L.TRANSFER_SUMMARY:format(#plan.steps,plan.remaining,plan.retained),' '}
+                for _, step in ipairs(plan.steps) do lines[#lines+1] = describe(step) end
+                if #plan.steps == 0 then lines[#lines+1] = L.TRANSFER_NOTHING end
+                if plan.remaining > 0 then lines[#lines+1] = ' '; lines[#lines+1] = L.TRANSFER_DEFERRED end
+                details:SetText(table.concat(lines,'\n'))
+                message:SetText(L.TRANSFER_REVIEW)
+                if #plan.steps>0 then apply:Enable() else apply:Disable() end
+            end
+        end
+        trace('Planner.TransferWindow','RETURN',{class=f.build and f.build.class,
+            steps=plan and #plan.steps or 0,remaining=plan and plan.remaining or 0,modelReady=f.model~=nil})
+        local height = 302
+        if details.GetStringHeight then
+            local ok, value = pcall(details.GetStringHeight,details)
+            if ok and type(value)=='number' then height = math.max(height,value+35) end
+        end
+        child:SetHeight(height)
+        box:SetVerticalScroll(0)
+        d:Show()
+        d:Raise()
+    end
+    d:SetScript('OnHide',function() armed=false; plan=nil end)
+    f.transfer = d
+    return d
+end
+
 local function makePlanner()
     local f = CreateFrame('Frame','ElvUICharNotesPlanner',UIParent)
     f:SetSize(800,520)
@@ -276,6 +408,8 @@ local function makePlanner()
     f.panes, f.classButtons = {},{}
     function f:Refresh()
         local model,build = self.model,self.build
+        trace('Planner.Refresh','CALL',{class=build and build.class,modelReady=model~=nil,
+            fromNote=self.note~=nil})
         local entry = self.note and self.note.builds[self.note.activeBuild]
         self.heading:SetText(L.TALENT_PLANNER .. '  ·  ' ..
             (entry and (entry.name .. '  ·  ') or '') .. className(build.class))
@@ -289,6 +423,8 @@ local function makePlanner()
         end
         if not model then status(self,L.TREE_UNAVAILABLE)
         elseif not P.valid(model,build) then status(self,L.INVALID_BUILD) end
+        trace('Planner.Refresh','RETURN',{class=build and build.class,modelReady=model~=nil,
+            points=used})
     end
     for i,token in ipairs(P.classes) do
         local b = CreateFrame('Button',nil,f)
@@ -326,32 +462,41 @@ local function makePlanner()
         pane.buttons,pane.lines = {},{}
         f.panes[i] = pane
     end
-    W.action(f,L.LIVE_BUILD,222,19,-443,function()
+    W.action(f,L.LIVE_BUILD,178,19,-443,function()
         local build = P.capture(f.model)
         if build then accept(f,build) else status(f,L.IMPORT_FAILED) end
     end)
-    W.action(f,L.TEMPLATES,162,250,-443,function()
+    W.action(f,L.TEMPLATES,127,209,-443,function()
         if f.model then templates(f) else status(f,L.TREE_UNAVAILABLE) end
     end)
-    W.action(f,L.RESET_BUILD,145,422,-443,function()
+    W.action(f,L.RESET_BUILD,125,349,-443,function()
         if f.model then
             if CN.LogEvent then CN:LogEvent('TALENTS_RESET', 'class=' .. tostring(f.build.class)) end
             accept(f,P.blank(f.build.class))
         end
     end)
-    local back = W.action(f,L.BACK,197,580,-443,function() f:Hide() end)
+    W.action(f,L.TRANSFER_BUTTON,150,484,-443,function() transferWindow(f).open() end)
+    local back = W.action(f,L.BACK,142,642,-443,function() f:Hide() end)
     W.caption(f,L.TALENT_CLICKS,20,-488,11)
     W.caption(f,L.TALENT_LINK_HINT,20,-506,11)
     f.back = back
     f:SetScript('OnHide',function()
         if f.library then f.library:Hide() end
+        if f.transfer then f.transfer:Hide() end
         f.note = nil
     end)
     return f
 end
 
 function CN:ShowTalentPlanner(fromNote)
-    if not self.window then return end
+    local noteOpen=fromNote and self.notebook and self.notebook:IsShown() or false
+    local viewerOpen=PlayerSpellsFrame and PlayerSpellsFrame.IsShown and PlayerSpellsFrame:IsShown() or false
+    trace('CN.ShowTalentPlanner','CALL',{fromNote=not not fromNote,noteOpen=not not noteOpen,
+        viewerOpen=not not viewerOpen,source=noteOpen and 'note' or 'direct'})
+    if not self.window then
+        trace('CN.ShowTalentPlanner','FAIL',{reason='unavailable'})
+        return
+    end
     if not self.window:IsShown() then self:ShowWindow() end
     local note = fromNote and self.notebook and self.notebook:IsShown() and self.notebook or nil
     self.planner = self.planner or makePlanner()
@@ -366,4 +511,6 @@ function CN:ShowTalentPlanner(fromNote)
     f:Refresh()
     f:Show()
     f:Raise()
+    trace('CN.ShowTalentPlanner','RETURN',{class=f.build.class,modelReady=f.model~=nil,
+        fromNote=note~=nil,viewerOpen=not not viewerOpen})
 end

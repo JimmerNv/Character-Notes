@@ -159,6 +159,8 @@ function CN:CloneTagIds(tags)
 end
 
 function CN:SetEntryTags(name, tags)
+    if self.LogFunction then self:LogFunction('CN.SetEntryTags','CALL',
+        {nameRedacted=true,tags=type(tags)=='table' and #tags or 0}) end
     local key = self:Normalize(name)
     local entry = key and self.db and self.db.entries[key]
     if type(entry) ~= 'table' or entry.deleted then return false end
@@ -177,6 +179,8 @@ function CN:SetEntryTags(name, tags)
     entry.updated = math.max(time(), (tonumber(entry.updated) or 0) + 1)
     entry.writer = self.db.node
     self:Changed(key)
+    if self.LogFunction then self:LogFunction('CN.SetEntryTags','RETURN',
+        {success=true,tags=#normalized}) end
     return true
 end
 
@@ -252,6 +256,10 @@ local function touchEntries(self, id, remove)
 end
 
 function CN:CreateTag(name, icon, showTooltip, showChat, showFrames, framePoint, frameSize)
+    if self.LogFunction then self:LogFunction('CN.CreateTag','CALL',
+        {nameRedacted=true,hasIcon=icon~=nil,showTooltip=showTooltip~=false,
+        showChat=showChat~=false,showFrames=showFrames==true,
+        frameSize=type(frameSize)=='number' and frameSize or nil}) end
     name = cleanName(name)
     if not name then return nil, L.TAG_NAME_INVALID end
     if duplicateName(self, name) then return nil, L.TAG_NAME_DUPLICATE end
@@ -265,10 +273,15 @@ function CN:CreateTag(name, icon, showTooltip, showChat, showFrames, framePoint,
         showChat = showChat ~= false, showFrames = showFrames == true, framePoint = validPoint(framePoint),
         frameSize = validFrameSize(frameSize), updated = time(), writer = self.db.node}
     if self.LogEvent then self:LogEvent('TAG_CREATED', 'definition') end
+    if self.LogFunction then self:LogFunction('CN.CreateTag','RETURN',{success=true}) end
     return id
 end
 
 function CN:UpdateTag(id, name, icon, showTooltip, showChat, showFrames, framePoint, frameSize)
+    if self.LogFunction then self:LogFunction('CN.UpdateTag','CALL',
+        {nameRedacted=true,hasIcon=icon~=nil,showTooltip=showTooltip~=false,
+        showChat=showChat~=false,showFrames=showFrames==true,
+        frameSize=type(frameSize)=='number' and frameSize or nil}) end
     local tag = self.db.tags[id]
     name = cleanName(name)
     if not tag then return false, L.TAG_NOT_FOUND end
@@ -283,14 +296,17 @@ function CN:UpdateTag(id, name, icon, showTooltip, showChat, showFrames, framePo
     if self.LogEvent then self:LogEvent('TAG_UPDATED', 'definition') end
     touchEntries(self, id, false)
     if self.RefreshTagManager then self:RefreshTagManager(id) end
+    if self.LogFunction then self:LogFunction('CN.UpdateTag','RETURN',{success=true}) end
     return true
 end
 
 function CN:DeleteTag(id)
+    if self.LogFunction then self:LogFunction('CN.DeleteTag','CALL',{}) end
     if not self.db.tags[id] then return false end
     self.db.tags[id] = nil
     if self.LogEvent then self:LogEvent('TAG_DELETED', 'definition') end
     touchEntries(self, id, true)
+    if self.LogFunction then self:LogFunction('CN.DeleteTag','RETURN',{success=true}) end
     return true
 end
 

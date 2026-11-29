@@ -58,12 +58,58 @@ local function layout(tree)
     end
 end
 
-local function readModel(class)
+local function trace(method, phase, params)
+    if CN.LogFunction then CN:LogFunction(method, phase, params) end
+end
+
+local function activeTalentConfig(class, treeID)
+    local playerClass = select(2, UnitClass('player'))
+    if playerClass ~= class then return nil, 'class' end
+    local api = C_SpecializationInfo
+    if not api or not api.GetActiveSpecGroup or not api.GetCombatConfigIDForSpecGroup then
+        return nil, 'api'
+    end
+    trace('C_SpecializationInfo.GetActiveSpecGroup', 'CALL', {})
+    local group = api.GetActiveSpecGroup() or 1
+    trace('C_SpecializationInfo.GetActiveSpecGroup', 'RETURN', {group=group})
+    trace('C_SpecializationInfo.GetCombatConfigIDForSpecGroup','CALL',{group=group})
+    local config = api.GetCombatConfigIDForSpecGroup(group)
+    trace('C_SpecializationInfo.GetCombatConfigIDForSpecGroup','RETURN',{config=config})
+    if type(config)~='number' or config<=0 then return nil, 'api' end
+    trace('C_Traits.GetConfigInfo','CALL',{config=config})
+    local info = C_Traits.GetConfigInfo(config)
+    if not info or type(info.treeIDs)~='table' then return nil, 'api' end
+    local matching = false
+    for _, id in ipairs(info.treeIDs) do
+        if id==treeID then matching=true end
+    end
+    trace('C_Traits.GetConfigInfo','RETURN',{config=config,tree=treeID,success=matching})
+    if not matching then return nil, 'class' end
+    return config
+end
+
+local function readModel(class, viewerOpen)
     local spec = assert(P.spec[class])
     local maxLevel = GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion() or 60
-    local config = Constants.TraitConsts.VIEW_TRAIT_CONFIG_ID
-    C_ClassTalents.InitializeViewLoadout(spec, maxLevel)
+    local config
+    if not viewerOpen then
+        -- Preserve the original ordering: initialize the view before reading its tree.
+        config = Constants.TraitConsts.VIEW_TRAIT_CONFIG_ID
+        trace('C_ClassTalents.InitializeViewLoadout','CALL',{spec=spec,maxLevel=maxLevel})
+        C_ClassTalents.InitializeViewLoadout(spec, maxLevel)
+        trace('C_ClassTalents.InitializeViewLoadout','RETURN',{success=true})
+    end
+    trace('C_ClassTalents.GetTraitTreeForSpec','CALL',{spec=spec})
     local id = assert(C_ClassTalents.GetTraitTreeForSpec(spec))
+    trace('C_ClassTalents.GetTraitTreeForSpec','RETURN',{spec=spec,tree=id})
+    if viewerOpen then
+        -- Blizzard also uses VIEW_TRAIT_CONFIG_ID. When its talent window is
+        -- already open, never overwrite that shared preview configuration.
+        -- Reading the current player's live configuration is safe and read-only.
+        config = assert(activeTalentConfig(class, id))
+    end
+    trace('P.readModel','CALL',{class=class,config=config,tree=id,
+        viewerOpen=viewerOpen,source=viewerOpen and 'live' or 'view'})
     local groups = assert(C_Traits.GetGroupDisplayInfoByTreeID(id))
     assert(#groups == 3)
     table.sort(groups, function(a,b) return a.orderIndex < b.orderIndex end)
@@ -73,8 +119,14 @@ local function readModel(class)
         local tree = {name=group.displayName, nodes={}, index=i}
         model.trees[i], grouped[group.groupID] = tree, tree
     end
-    for _, nodeID in ipairs(assert(C_Traits.GetTreeNodes(id))) do
+    trace('C_Traits.GetTreeNodes','CALL',{tree=id})
+    local ids = assert(C_Traits.GetTreeNodes(id))
+    trace('C_Traits.GetTreeNodes','RETURN',{tree=id,nodes=#ids})
+    for _, nodeID in ipairs(ids) do
+        trace('C_Traits.GetNodeInfo','CALL',{config=config,node=nodeID})
         local info = assert(C_Traits.GetNodeInfo(config, nodeID))
+        trace('C_Traits.GetNodeInfo','RETURN',{config=config,node=nodeID,
+            rank=info.ranksPurchased,active=info.isVisible~=false})
         local tree
         for _, groupID in ipairs(info.groupIDs or {}) do tree = tree or grouped[groupID] end
         if tree and info.isVisible ~= false and (info.maxRanks or 0)>0 and info.entryIDs and #info.entryIDs>0 then
@@ -106,19 +158,47 @@ local function readModel(class)
             end
         end
     end
+    trace('C_Traits.GetTreeCurrencyInfo','CALL',{config=config,tree=id})
     local currencies = C_Traits.GetTreeCurrencyInfo(config,id,false)
     local currency = currencies and currencies[1]
     local cap = currency and (currency.quantity or 0)+(currency.spent or 0)
-    if cap and cap > 0 then model.cap = cap end
+    -- The active config has only the talent points earned *today*. A saved
+    -- planner build may target a future level; using live currency as the
+    -- planner's maximum would make those stored builds look invalid whenever
+    -- Blizzard's talent window happened to be open.
+    if not viewerOpen and cap and cap > 0 then model.cap = cap end
+    local n=0
+    for _ in pairs(model.nodes) do n=n+1 end
+    trace('P.readModel','RETURN',{class=class,tree=id,nodes=n,cap=model.cap,source=viewerOpen and 'live' or 'view'})
     return model
 end
 
 function P.model(class)
-    if cache[class] then return cache[class] end
-    -- The same view slot is used for Blizzard's talent links.
-    if (PlayerSpellsFrame and PlayerSpellsFrame:IsShown()) or (InCombatLockdown and InCombatLockdown()) then return end
-    local ok, model = pcall(readModel,class)
-    if ok then cache[class] = model; return model end
+    local cached = cache[class]
+    local viewerOpen = PlayerSpellsFrame and PlayerSpellsFrame.IsShown and PlayerSpellsFrame:IsShown() or false
+    trace('P.model','CALL',{class=class,cacheHit=cached~=nil,viewerOpen=viewerOpen})
+    if cached then
+        trace('P.model','RETURN',{class=class,source='cached',modelReady=true})
+        return cached
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        trace('P.model','FAIL',{class=class,reason='combat',viewerOpen=viewerOpen})
+        return nil
+    end
+    -- When the client talent window is open, we cannot initialize another
+    -- class's shared view config. Current-class plans use the active config.
+    if viewerOpen and select(2,UnitClass('player')) ~= class then
+        trace('P.model','FAIL',{class=class,reason='class',viewerOpen=true})
+        return nil
+    end
+    local ok, model = pcall(readModel, class, viewerOpen)
+    if ok and model then
+        cache[class] = model
+        trace('P.model','RETURN',{class=class,source=viewerOpen and 'live' or 'view',modelReady=true})
+        return model
+    end
+    -- Do not persist the raw error message: it could contain user data.
+    trace('P.model','FAIL',{class=class,reason='api',viewerOpen=viewerOpen})
 end
 
 function P.entry(node, build)

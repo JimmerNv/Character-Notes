@@ -127,6 +127,10 @@ function CN:CopyNoteBuilds(note)
 end
 
 function CN:SaveGeneralNote(id, title, body, buildsOrBuild, activeBuild)
+    if self.LogFunction then self:LogFunction('CN.SaveGeneralNote','CALL',
+        {nameRedacted=true,textRedacted=true,titleBytes=type(title)=='string' and #title or 0,
+        noteBytes=type(body)=='string' and #body or 0,
+        builds=type(buildsOrBuild)=='table' and #buildsOrBuild or 0,created=id==nil}) end
     title = clean(title)
     if title == '' then return nil, L.NEED_TITLE end
     local source = {builds=buildsOrBuild}
@@ -147,6 +151,8 @@ function CN:SaveGeneralNote(id, title, body, buildsOrBuild, activeBuild)
         updated=now, builds=builds, activeBuild=selected,
         build=selected and P.copy(builds[selected].build) or nil}
     if self.LogEvent then self:LogEvent('NOTE_SAVED', 'general; ' .. (old and 'updated' or 'created')) end
+    if self.LogFunction then self:LogFunction('CN.SaveGeneralNote','RETURN',
+        {success=true,created=old==nil,builds=#builds}) end
     return id
 end
 

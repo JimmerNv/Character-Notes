@@ -10,6 +10,7 @@ local allowed = {
     POINT_ADDED=true, POINT_REMOVED=true, CHOICE_CHANGED=true,
     TALENT_ACTION_BLOCKED=true, TALENTS_RESET=true, CLASS_SELECTED=true,
     UI_BUTTON_CLICKED=true, ADDON_INITIALIZED=true,
+    FUNCTION_CALL=true, FUNCTION_RETURN=true, FUNCTION_FAIL=true,
 }
 
 local function now()
@@ -60,7 +61,8 @@ end
 
 function CN:LogEvent(event, details)
     if not self.db or not allowed[event] then return end
-    if type(details) ~= 'string' or #details > 120 or details:find('[\r\n|]') then details = '' end
+    local maxLength = (event=='FUNCTION_CALL' or event=='FUNCTION_RETURN' or event=='FUNCTION_FAIL') and 320 or 120
+    if type(details) ~= 'string' or #details > maxLength or details:find('[\r\n|]') then details = '' end
     -- Only generated, safe fields are passed by internal call sites.
     local log = self.db.diagnosticLog
     if type(log) ~= 'table' then return end
@@ -68,6 +70,101 @@ function CN:LogEvent(event, details)
     if #log > MAX_EVENTS or (#log > 1 and log[1].at < now() - DAY) then
         self.db.diagnosticLog = prune(log, now() - DAY, MAX_EVENTS)
     end
+end
+
+-- Explicit, bounded call tracing. Never dump a Lua argument table or a user string:
+-- notes, player names, talent-build labels and chat text may be in those values.
+local traceMethods = {
+    ['CN.ShowTalentPlanner']=true, ['CN.ShowNoteBuilds']=true,
+    ['CN.Store']=true, ['CN.Delete']=true, ['CN.TogglePunk']=true,
+    ['CN.SaveGeneralNote']=true, ['CN.SetEntryTags']=true,
+    ['CN.CreateTag']=true, ['CN.UpdateTag']=true, ['CN.DeleteTag']=true,
+    ['Planner.Refresh']=true, ['Planner.AcceptBuild']=true,
+    ['Planner.TransferWindow']=true, ['Planner.TransferConfirm']=true,
+    ['P.model']=true, ['P.readModel']=true, ['P.readLive']=true,
+    ['P.planTransfer']=true, ['P.previewTransfer']=true,
+    ['P.applyTransfer']=true, ['P.capture']=true,
+    ['C_ClassTalents.InitializeViewLoadout']=true,
+    ['C_ClassTalents.GetTraitTreeForSpec']=true,
+    ['C_Traits.GetConfigInfo']=true, ['C_Traits.GetTreeNodes']=true,
+    ['C_Traits.GetNodeInfo']=true, ['C_Traits.GetTreeCurrencyInfo']=true,
+    ['C_Traits.ConfigHasStagedChanges']=true,
+    ['C_Traits.PurchaseRank']=true, ['C_Traits.SetSelection']=true,
+    ['C_Traits.RollbackConfig']=true,
+    ['C_SpecializationInfo.GetActiveSpecGroup']=true,
+    ['C_SpecializationInfo.GetCombatConfigIDForSpecGroup']=true,
+}
+local traceNumbers = {
+    spec=true, config=true, tree=true, node=true, entry=true, rank=true,
+    previous=true, expected=true, actual=true, group=true,
+    nodes=true, points=true, available=true, steps=true, remaining=true,
+    retained=true, wanted=true, total=true, cap=true, maxLevel=true,
+    buildNodes=true, index=true, noteBytes=true, titleBytes=true,
+    tags=true, builds=true, frameSize=true,
+}
+local traceBools = {
+    fromNote=true, noteOpen=true, viewerOpen=true, cacheHit=true,
+    modelReady=true, success=true, pending=true, selected=true,
+    staged=true, active=true, confirm=true, isChoice=true,
+    nameRedacted=true, textRedacted=true, punk=true,
+    showTooltip=true, showChat=true, showFrames=true,
+    hasIcon=true, created=true, changed=true,
+}
+local traceClasses = {
+    WARRIOR=true, PALADIN=true, HUNTER=true, ROGUE=true, PRIEST=true,
+    SHAMAN=true, MAGE=true, WARLOCK=true, DRUID=true,
+}
+local traceWords = {
+    note=true, direct=true, saved=true, live=true, preview=true,
+    cached=true, view=true, ready=true, empty=true, staged=true,
+    invalid=true, api=true, combat=true, class=true, choice=true,
+    currency=true, unknown=true, conflict=true, nothing=true,
+    changed=true, rejected=true, unverified=true, success=true,
+    failed=true, blocked=true, opened=true, loaded=true,
+    missing=true, pending=true, unavailable=true, confirmed=true,
+    attempted=true, skipped=true, true_value=true,
+    no_model=true, active_config=true, view_config=true,
+    selected=true, deferred=true,
+}
+
+-- phase: CALL, RETURN or FAIL. All keys and string values use fixed allowlists.
+function CN:LogFunction(method, phase, params)
+    if not self.db or not traceMethods[method] then return end
+    local events = {CALL='FUNCTION_CALL', RETURN='FUNCTION_RETURN', FAIL='FUNCTION_FAIL'}
+    local event = events[phase]
+    if not event then return end
+    local fields = {}
+    if type(params) == 'table' then
+        local keys = {}
+        for key in pairs(params) do
+            if traceNumbers[key] or traceBools[key] or key == 'class' or
+                key == 'reason' or key == 'source' or key == 'result' then
+                keys[#keys+1] = key
+            end
+        end
+        table.sort(keys)
+        for _, key in ipairs(keys) do
+            local value = params[key]
+            local safe = false
+            if self.IsSecret then
+                local ok, secret = pcall(self.IsSecret, self, value)
+                safe = ok and not secret
+            else safe = true end
+            if safe then
+                if traceNumbers[key] and type(value)=='number' and value >= 0 and value < 1000000000 and value%1 == 0 then
+                    fields[#fields+1] = key .. '=' .. tostring(value)
+                elseif traceBools[key] and type(value)=='boolean' then
+                    fields[#fields+1] = key .. '=' .. tostring(value)
+                elseif key=='class' and traceClasses[value] then
+                    fields[#fields+1] = key .. '=' .. value
+                elseif (key=='reason' or key=='source' or key=='result') and traceWords[value] then
+                    fields[#fields+1] = key .. '=' .. value
+                end
+            end
+        end
+    end
+    -- Keep old LogEvent callers untouched. The log still expires after 24 hours.
+    self:LogEvent(event, method .. '(' .. table.concat(fields, ', ') .. ')')
 end
 
 function CN:GetDiagnosticLog()

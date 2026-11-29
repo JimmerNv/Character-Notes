@@ -2,7 +2,7 @@ local ADDON, CN = ...
 local L = CN.L
 _G.ElvUI_CharNotes = CN
 CN.ADDON = ADDON
-CN.VERSION = '1.13.12'
+CN.VERSION = '1.13.15'
 CN.COLOR = '|cffff9855'
 CN.RESET = '|r'
 CN.db = nil
@@ -135,6 +135,9 @@ function CN:Get(name)
 end
 
 function CN:Store(name, note, punk, tags)
+    if self.LogFunction then self:LogFunction('CN.Store','CALL',
+        {nameRedacted=true,textRedacted=true,noteBytes=type(note)=='string' and #note or 0,
+        punk=not not punk,tags=type(tags)=='table' and #tags or 0}) end
     local key, label = self:Normalize(name)
     if not key then return false, L.INVALID_CHARACTER end
     if type(note) ~= 'string' then note = '' end
@@ -150,10 +153,12 @@ function CN:Store(name, note, punk, tags)
     }
     if self.LogEvent then self:LogEvent('NOTE_SAVED', 'character') end
     self:Changed(key)
+    if self.LogFunction then self:LogFunction('CN.Store','RETURN',{success=true,punk=not not punk}) end
     return true
 end
 
 function CN:Delete(name)
+    if self.LogFunction then self:LogFunction('CN.Delete','CALL',{nameRedacted=true}) end
     local key, label = self:Normalize(name)
     if not key then return false end
     local old = self.db.entries[key]
@@ -164,15 +169,19 @@ function CN:Delete(name)
     }
     if self.LogEvent then self:LogEvent('NOTE_DELETED', 'character') end
     self:Changed(key)
+    if self.LogFunction then self:LogFunction('CN.Delete','RETURN',{success=true}) end
     return true
 end
 
 function CN:TogglePunk(name)
+    if self.LogFunction then self:LogFunction('CN.TogglePunk','CALL',{nameRedacted=true}) end
     local old = self:Get(name)
     local newValue = not (old and old.punk)
     local ok, err = self:Store(name, old and old.note or '', newValue, old and old.tags)
     if ok and self.LogEvent then self:LogEvent('PUNK_TOGGLED', newValue and 'enabled' or 'disabled') end
     if ok then self:Print((newValue and L.PUNK_MARKED or L.PUNK_UNMARKED):format(old and old.name or name)) end
+    if self.LogFunction then self:LogFunction('CN.TogglePunk',ok and 'RETURN' or 'FAIL',
+        {success=ok,punk=newValue}) end
     return ok, err
 end
 
