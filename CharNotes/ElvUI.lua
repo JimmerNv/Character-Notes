@@ -92,7 +92,55 @@ function CN:TryRegisterElvUIOptions()
     return true
 end
 
+-- ElvUI formats the complete line AFTER Blizzard chat filters have run.
+-- Prefixing ChatFrame filters' message argument therefore puts the marker
+-- after the sender colon. AddPluginIcons is the intended public integration:
+-- it prefixes the sender's clickable link, for whispers AND party/guild chat.
+-- The callback is called with GUID first, then sender name. It must not use
+-- secrets as table keys (WoW Forever has modern restricted chat values).
+function CN:InitializeElvUIChatIcons()
+    if self.elvuiChatPluginRegistered then return true end
+    local E = self:GetElvUI()
+    if not E or type(E.GetModule) ~= 'function' then return false end
+    local ok, chat = pcall(E.GetModule, E, 'Chat', true)
+    if not ok or type(chat) ~= 'table' or type(chat.AddPluginIcons) ~= 'function' then return false end
+
+    local callback = function(identity)
+        CN.elvuiChatIconCalls = (CN.elvuiChatIconCalls or 0) + 1
+        if CN:IsSecret(identity) then
+            CN.elvuiChatIconSecret = (CN.elvuiChatIconSecret or 0) + 1
+            return nil
+        end
+        if type(identity) ~= 'string' or not CN.db then return nil end
+        -- A Player-GUID alone is not a character name; ElvUI will retry
+        -- the callback with the visible sender's name.
+        if identity:sub(1, 7) == 'Player-' then return nil end
+        local entry = CN:FindEntryForChatName(identity)
+        if not entry then return nil end
+        local tags = CN:TagsForEntry(entry, 'chat')
+        if #tags == 0 then return nil end
+        local icons = {}
+        for _, tag in ipairs(tags) do
+            icons[#icons + 1] = '|T' .. tostring(tag.icon) .. ':16:16|t'
+        end
+        CN.elvuiChatIconMatches = (CN.elvuiChatIconMatches or 0) + 1
+        return table.concat(icons, ' ') .. ' '
+    end
+    local added, err = pcall(chat.AddPluginIcons, chat, callback)
+    if not added then
+        if self.LogEvent then self:LogEvent('ELVUI_CHAT_ICONS', 'registration_failed') end
+        return false
+    end
+    self.elvuiChatPluginRegistered = true
+    if self.LogEvent then self:LogEvent('ELVUI_CHAT_ICONS', 'plugin_registered') end
+    return true
+end
+
 function CN:InitializeElvUI()
+    -- Register before the ElvUI options plugin is marked initialized.
+    -- Some clients create their chat module after the first callback;
+    -- PLAYER_ENTERING_WORLD retries until it is available.
+    self:InitializeElvUIChatIcons()
     if self.elvuiHooked then return end
     local E = self:GetElvUI()
     if not E then return end

@@ -126,7 +126,7 @@ local cn={}
 local function load(name)
     assert(loadfile('CharNotes/'..name..'.lua'))('ElvUI_CharNotes',cn)
 end
-load('Strings'); load('Core'); load('Tags'); load('TalentModel'); load('UI'); load('Notebook'); load('GeneralShare'); load('NoteBuilds'); load('Planner'); load('Sync')
+load('Strings'); load('Core'); load('Tags'); load('TalentModel'); load('TalentApply'); load('UI'); load('Notebook'); load('GeneralShare'); load('NoteBuilds'); load('Planner'); load('Sync')
 ElvUICharNotesDB={}
 cn.db=cn:EnsureDB()
 
@@ -352,6 +352,34 @@ assert(not fallback.nativeNoteEditor and not fallback.body.scripts.OnMouseUp
 fallback.body.focus=false
 fallback.body.parent.scripts.OnMouseDown(fallback.body.parent,'LeftButton')
 assert(fallback.body:HasFocus(),'clicking empty scroll space focuses the fallback editor')
+-- The transfer button opens a separate preview. Applying always requires
+-- two explicit clicks, and never modifies a saved build in the planner.
+local launcher=assert(findTextButton(cn.planner,cn.L.TRANSFER_BUTTON))
+cn.planner.model=model
+cn.planner.build={class='WARRIOR',ranks={[101]=2},choices={}}
+local originalPreview=cn.talents.previewTransfer
+local originalApply=cn.talents.applyTransfer
+cn.talents.previewTransfer=function()
+    return {steps={{node=101,entry=111,rank=2,previous=1}},remaining=0,retained=0}
+end
+local applied=0
+cn.talents.applyTransfer=function()
+    applied=applied+1
+    return true,'staged',1
+end
+launcher.scripts.OnClick()
+local transfer=assert(cn.planner.transfer)
+assert(transfer:IsShown(),'transfer preview must open as a separate dialog')
+local applyButton=assert(findTextButton(transfer,cn.L.TRANSFER_APPLY))
+applyButton.scripts.OnClick()
+assert(applied==0 and applyButton.text==cn.L.TRANSFER_CONFIRM,
+    'first click must only request a second confirmation')
+applyButton.scripts.OnClick()
+assert(applied==1,'second confirmed click applies once')
+assert(cn.planner.build.ranks[101]==2,'transfer must not rewrite the saved plan')
+transfer:Hide()
+cn.talents.previewTransfer=originalPreview
+cn.talents.applyTransfer=originalApply
 local manifest=assert(io.open('CharNotes/ElvUI_CharNotes.toc','r')):read('*a')
 assert(cn.VERSION==manifest:match('## Version: ([^\r\n]+)'),
     'runtime and release version must agree')

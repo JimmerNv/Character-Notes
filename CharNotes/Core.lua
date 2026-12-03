@@ -2,7 +2,7 @@ local ADDON, CN = ...
 local L = CN.L
 _G.ElvUI_CharNotes = CN
 CN.ADDON = ADDON
-CN.VERSION = '1.13.15'
+CN.VERSION = '1.13.20'
 CN.COLOR = '|cffff9855'
 CN.RESET = '|r'
 CN.db = nil
@@ -132,6 +132,56 @@ function CN:Get(name)
     if not key or not self.db then return nil end
     local e = self.db.entries[key]
     return type(e) == 'table' and not e.deleted and e or nil
+end
+
+-- Chat events and WIM sometimes omit the sender's realm even when a note was
+-- saved under Name-Realm. Exact names are always preferred. Only for a name
+-- without an explicit realm do we try a realm-independent lookup, and only
+-- if exactly one active entry has that character name. This must NEVER turn
+-- an explicit cross-realm identity into a tag for a different player.
+-- No names are copied into diagnostic counters or support logs.
+function CN:FindEntryForChatName(name)
+    if self:IsSecret(name) or type(name) ~= 'string' then return nil, 'invalid' end
+    local key = self:Normalize(name)
+    local entries = self.db and self.db.entries
+    if not key or type(entries) ~= 'table' then return nil, 'invalid' end
+    local exact = entries[key]
+    if type(exact) == 'table' then
+        if not exact.deleted then return exact, 'exact' end
+        return nil, 'deleted'
+    end
+    local raw = trim(name)
+    -- WoW Forever displays some Name-Realm identities with a space in
+    -- the chat hyperlink, e.g. "Arthemo Arcus", while their tooltip / saved
+    -- note uses "Arthemo-Arcus". Do not rewrite any SavedVariables keys.
+    -- An exact match above wins; only use this alternative if it is itself
+    -- present as an active entry. Never rewrite an explicit hyphenated realm.
+    if not raw:find('-', 1, true) then
+        local first, second = raw:match('^(%S+)%s+(%S+)$')
+        if first and second then
+            local aliasKey = self:Normalize(first .. '-' .. second)
+            local alias = aliasKey and entries[aliasKey]
+            if type(alias) == 'table' and not alias.deleted then
+                return alias, 'space-as-realm'
+            end
+        end
+    end
+    -- A supplied realm is authoritative: do not guess across realms.
+    if raw:find('-', 1, true) then return nil, 'missing' end
+    local wanted = raw:lower()
+    local candidate
+    for storedKey, entry in pairs(entries) do
+        if type(storedKey) == 'string' and type(entry) == 'table' and not entry.deleted then
+            -- Use the normalized SavedVariables key, not the display name.
+            local character = storedKey:match('^(.-)%-')
+            if character == wanted then
+                if candidate then return nil, 'ambiguous' end
+                candidate = entry
+            end
+        end
+    end
+    if candidate then return candidate, 'realm-omitted' end
+    return nil, 'missing'
 end
 
 function CN:Store(name, note, punk, tags)
@@ -307,6 +357,7 @@ end
 function CN:Changed(key)
     if self.RefreshList then self:RefreshList() end
     if self.RefreshHighlights then self:RefreshHighlights() end
+    if self.RefreshWIMWindows then self:RefreshWIMWindows() end
     -- Do not force re-alert the whole group after each data edit/sync.
     if self.CheckGroup then self:CheckGroup(false) end
 end
@@ -491,6 +542,24 @@ function CN:ResolveContext(data, owner)
     return nil
 end
 
+-- Targeted in-game check without writing player identities or notes to the
+-- diagnostic log. Useful when one player's icon renders but another does not.
+function CN:CheckChatIconLookup(name)
+    if type(name) ~= 'string' or trim(name) == '' then
+        local _, label = self:FromUnit('target')
+        name = label
+    end
+    if self:IsSecret(name) or type(name) ~= 'string' or trim(name) == '' then
+        self:Print('Icon check: target a player or use /cn iconcheck Name[-Realm]')
+        return
+    end
+    local entry, reason = self:FindEntryForChatName(name)
+    local total = entry and #(entry.tags or {}) or 0
+    local visible = entry and #self:TagsForEntry(entry, 'chat') or 0
+    self:Print('Icon check: lookup=' .. tostring(reason) ..
+        ', assignedTags=' .. tostring(total) .. ', chatVisible=' .. tostring(visible))
+end
+
 function CN:Help()
     for _, key in ipairs({
         'HELP_HEADER', 'HELP_MAIN', 'HELP_NOTE', 'HELP_OPTIONS', 'LANGUAGE_USAGE',
@@ -511,6 +580,7 @@ function CN:Slash(text)
     elseif cmd == 'notes' then self:ShowNotebook()
     elseif cmd == 'talents' then self:ShowTalentPlanner()
     elseif cmd == 'status' or cmd == 'diag' then self:Status()
+    elseif cmd == 'iconcheck' then self:CheckChatIconLookup(rest)
     elseif cmd == 'options' then self:ShowOptions()
     elseif cmd == 'tags' then self:ShowWindow(); self:ShowTagManager()
     elseif cmd == 'language' or cmd == 'lang' then self:SetLanguage(rest:lower())
@@ -585,6 +655,11 @@ function CN:Status()
     self:Print(L.STATUS_VERSION:format(self.VERSION, E and 'ElvUI' or L.MODE_STANDALONE))
     if E then
         self:Print(L.STATUS_ELVUI:format(self.elvuiPluginState or L.STATUS_NOT_INITIALIZED))
+        self:Print(L.STATUS_COMPONENT:format('ElvUI chat tag icons',
+            'plugin=' .. tostring(self.elvuiChatPluginRegistered == true) ..
+            ', calls=' .. tostring(self.elvuiChatIconCalls or 0) ..
+            ', matches=' .. tostring(self.elvuiChatIconMatches or 0) ..
+            ', secret=' .. tostring(self.elvuiChatIconSecret or 0)))
     end
     self:Print(L.STATUS_SECRET_API:format(type(issecretvalue) == 'function' and L.YES or L.NO,
         type(canaccessvalue) == 'function' and L.YES or L.NO))
@@ -600,6 +675,34 @@ function CN:Status()
             self:Print(L.STATUS_COMPONENT:format(L['COMPONENT_' .. id], tostring(state or L.STATUS_NOT_INITIALIZED)))
         end
     end
+    -- Safe technical counters: never print player identities or note contents.
+    local wim = _G.WIM
+    local registrations = self.chatTagFilterRegistrations or {}
+    local function count(t)
+        local total = 0
+        for _ in pairs(t or {}) do total = total + 1 end
+        return total
+    end
+    self:Print(L.STATUS_COMPONENT:format('WIM icons',
+        'loaded=' .. tostring(type(wim) == 'table') ..
+        ', modifier=' .. tostring(self.wimModifierRegistered == true) ..
+        ', title=' .. tostring(self.wimWindowModuleRegistered == true) ..
+        ', chatFilters=' .. tostring(count(registrations.modern) + count(registrations.legacy)) ..
+        ', updates=' .. tostring(self.wimDecoratedMessageCount or 0) .. '/' ..
+        tostring(self.wimDecoratedWindowCount or 0) ..
+        ', realmOmitted=' .. tostring(self.wimAliasMatchCount or 0) ..
+        ', spaceAsRealm=' .. tostring(self.wimSpaceAsRealmMatchCount or 0) ..
+        ', ambiguous=' .. tostring(self.wimAmbiguousMatchCount or 0)))
+    local counts = self.chatIconStats or {}
+    self:Print(L.STATUS_COMPONENT:format('Chat icon filters',
+        'seen=' .. tostring(counts.seen or 0) ..
+        ', matched=' .. tostring(counts.matched or 0) ..
+        ', noEntry=' .. tostring(counts.missing or 0) ..
+        ', noVisibleTag=' .. tostring(counts.hidden or 0) ..
+        ', realmOmitted=' .. tostring(counts.realmOmitted or 0) ..
+        ', spaceAsRealm=' .. tostring(counts.spaceAsRealm or 0) ..
+        ', ambiguous=' .. tostring(counts.ambiguous or 0) ..
+        ', secret=' .. tostring(counts.secret or 0)))
 end
 
 local function loadSettings()
@@ -633,6 +736,9 @@ CN.events:SetScript('OnEvent', function(_, event, addon)
         elseif CN.initialized then
             if addon == 'Blizzard_Menu' or addon == 'Blizzard_UnitPopup' or addon == 'Blizzard_UnitPopupShared' then
                 CN:RegisterMenus()
+            elseif addon == 'WIM' then
+                if CN.InitializeChatTags then CN:InitializeChatTags() end
+                if CN.InitializeWIM then CN:InitializeWIM() end
             elseif addon == 'ElvUI' then
                 startPart('ElvUI', function() CN:InitializeElvUI() end)
             elseif addon == 'ElvUI_Options' then
@@ -649,6 +755,8 @@ CN.events:SetScript('OnEvent', function(_, event, addon)
         CN:UpdateIgnoreUI()
         if CN.RefreshList then CN:RefreshList() end
     elseif CN.initialized and (event == 'PLAYER_ENTERING_WORLD' or event == 'GROUP_ROSTER_UPDATE') then
+        if event == 'PLAYER_ENTERING_WORLD' and CN.InitializeWIM then CN:InitializeWIM() end
+        if event == 'PLAYER_ENTERING_WORLD' and CN.InitializeElvUIChatIcons then CN:InitializeElvUIChatIcons() end
         CN:CheckGroup()
         if CN.RefreshHighlights then CN:RefreshHighlights() end
     end

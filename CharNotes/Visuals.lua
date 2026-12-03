@@ -151,26 +151,99 @@ local chatTagEvents = {
     'CHAT_MSG_EMOTE', 'CHAT_MSG_TEXT_EMOTE',
 }
 
-local function chatTagFilter(_, _, message, author, ...)
-    if not CN.db or CN:IsSecret(message) or CN:IsSecret(author) or
-            type(message) ~= 'string' or type(author) ~= 'string' then return false end
-    local key = CN:Normalize(author)
-    local entry = key and CN.db.entries[key]
-    if not entry or entry.deleted then return false end
+local function chatTagFilter(frame, _, message, author, ...)
+    -- WIM uses Blizzard filters and its own string modifier. Keep them
+    -- independent; the latter also supports non-default WIM chat formatting.
+    -- Only aggregate counters are recorded. Never log player names/messages.
+    local stats = CN.chatIconStats
+    if not stats then
+        stats = {seen = 0, matched = 0, missing = 0, hidden = 0, secret = 0, realmOmitted = 0, ambiguous = 0}
+        CN.chatIconStats = stats
+    end
+    stats.seen = stats.seen + 1
+    -- ElvUI has an official pre-sender icon API. WIM has its own string
+    -- modifier. Avoid putting the very same icon into the message BODY:
+    -- this previously made own tags appear after the player's colon.
+    if frame and frame._isWIM and CN.wimModifierRegistered then return false end
+    if CN.elvuiChatPluginRegistered and not (frame and frame._isWIM) then return false end
+    if not CN.db or not CN.db.entries then return false end
+    if CN:IsSecret(message) or CN:IsSecret(author) then
+        stats.secret = stats.secret + 1
+        return false
+    end
+    if type(message) ~= 'string' or type(author) ~= 'string' then return false end
+    local entry, match = CN:FindEntryForChatName(author)
+    if not entry then
+        if match == 'ambiguous' then
+            stats.ambiguous = stats.ambiguous + 1
+        else
+            stats.missing = stats.missing + 1
+        end
+        return false
+    end
+    if match == 'realm-omitted' then
+        stats.realmOmitted = stats.realmOmitted + 1
+    elseif match == 'space-as-realm' then
+        stats.spaceAsRealm = (stats.spaceAsRealm or 0) + 1
+    end
     local tags = CN:TagsForEntry(entry, 'chat')
-    if #tags == 0 then return false end
+    if #tags == 0 then
+        stats.hidden = stats.hidden + 1
+        return false
+    end
+    stats.matched = stats.matched + 1
     local icons = {}
     for _, tag in ipairs(tags) do
         icons[#icons + 1] = '|T' .. tostring(tag.icon) .. ':16:16|t'
     end
-    return false, table.concat(icons, ' ') .. ' ' .. message, author, ...
+    local prefix = table.concat(icons, ' ') .. ' '
+    -- Some WIM/client versions run the filters once for the standard chat
+    -- frame and again for the WIM frame. Keep the second pass idempotent.
+    if message:sub(1, #prefix) == prefix then return false end
+    return false, prefix .. message, author, ...
 end
 
 function CN:InitializeChatTags()
-    if self.chatTagFilter or type(ChatFrame_AddMessageEventFilter) ~= 'function' then return end
-    self.chatTagFilter = chatTagFilter
+    if not self.chatTagFilter then self.chatTagFilter = chatTagFilter end
+    -- Retail-based WoW Forever clients use ChatFrameUtil, whereas older
+    -- clients use ChatFrame_AddMessageEventFilter. WIM itself prefers the
+    -- modern API; our filter must be registered with the same API as WIM.
+    local util = _G.ChatFrameUtil
+    local modern = util and util.AddMessageEventFilter
+    local legacy = _G.ChatFrame_AddMessageEventFilter
+    local registration = self.chatTagFilterRegistrations
+    if not registration then
+        registration = {modern = {}, legacy = {}}
+        self.chatTagFilterRegistrations = registration
+    end
+    if type(modern) ~= 'function' and type(legacy) ~= 'function' then return end
+    local modernCount, legacyCount = 0, 0
     for _, event in ipairs(chatTagEvents) do
-        pcall(ChatFrame_AddMessageEventFilter, event, chatTagFilter)
+        local accepted = false
+        if type(modern) == 'function' then
+            if registration.modern[event] then
+                accepted = true
+            else
+                local ok, acceptedByAPI = pcall(modern, event, chatTagFilter)
+                if ok and acceptedByAPI ~= false then
+                    registration.modern[event] = true
+                    modernCount = modernCount + 1
+                    accepted = true
+                end
+            end
+        end
+        -- The legacy function is used only when modern registration is
+        -- absent or failed, never twice for the same event on one pass.
+        if not accepted and type(legacy) == 'function' and not registration.legacy[event] then
+            local ok, acceptedByAPI = pcall(legacy, event, chatTagFilter)
+            if ok and acceptedByAPI ~= false then
+                registration.legacy[event] = true
+                legacyCount = legacyCount + 1
+            end
+        end
+    end
+    if self.LogEvent and (modernCount > 0 or legacyCount > 0) then
+        self:LogEvent('CHAT_TAG_FILTER', modernCount > 0 and 'modern' or 'legacy')
     end
 end
 
@@ -381,6 +454,8 @@ end
 
 function CN:InitializeVisuals()
     self:InitializeChatTags()
+    if self.InitializeElvUIChatIcons then self:InitializeElvUIChatIcons() end
+    if self.InitializeWIM then self:InitializeWIM() end
     local t = GameTooltip
     if t then
         local function clearTooltipKey(tip) tooltipKeys[tip] = nil end

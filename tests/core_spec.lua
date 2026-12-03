@@ -41,6 +41,28 @@ assert(cn:SetEntryTags("Legacy", {tagId}))
 assert(legacy.note == "Existing note" and legacy.punk == false)
 assert(legacy.tags[1] == tagId and legacy.updated > legacyUpdated)
 assert(#entry.tags == 1 and entry.tags[1] == tagId)
+-- Chat senders can arrive without a realm even though a foreign-realm
+-- character is stored with one. Exact matches win; ambiguous realm-less
+-- matches must never attach another player's tags.
+assert(cn:Store('Another Player-Other Realm', 'Known friend', false, {tagId}))
+local remote, way = cn:FindEntryForChatName('Another Player')
+assert(remote == cn:Get('Another Player-Other Realm') and way == 'realm-omitted')
+assert(cn:FindEntryForChatName('Another Player-OtherRealm') == remote)
+assert(cn:FindEntryForChatName('Another Player-WrongRealm') == nil)
+assert(cn:Store('Another Player-Second Realm', 'Different player', false, {tagId}))
+assert(cn:FindEntryForChatName('Another Player') == nil,
+    'Ambiguous realm-less player names must never assign the wrong tag')
+assert(cn:FindEntryForChatName('Alice') == entry,
+    'Own and other players with exact matching keys must remain unchanged')
+-- Forever chat sometimes presents Name-Realm as "Name Realm".
+-- The addon stores target data under the actual hyphenated key.
+assert(cn:Store('Arthemo-Arcus', 'Known player', false, {tagId}))
+local displayMatch, displayReason = cn:FindEntryForChatName('Arthemo Arcus')
+assert(displayMatch == cn:Get('Arthemo-Arcus') and displayReason == 'space-as-realm')
+assert(cn:FindEntryForChatName('Arthemo-WrongRealm') == nil)
+assert(cn:Store('Arthemo Arcus', 'Explicit full name', false, {tagId}))
+assert(cn:FindEntryForChatName('Arthemo Arcus') == cn:Get('Arthemo Arcus'),
+    'A genuine existing full-name entry must take precedence over a display alias')
 assert(cn:TagsForEntry(entry, "tooltip")[1].name == "Bad Guy")
 assert(cn:EntryList("bad guy")[1] == entry)
 assert(cn:UpdateTag(tagId, "Enemy", "Interface\\Icons\\Ability_Rogue_FeignDeath",
