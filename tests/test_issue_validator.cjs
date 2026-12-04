@@ -2,7 +2,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { validateIssue } = require('../.github/scripts/validate-issue.cjs');
-const body = (fields) => Object.entries(fields).map(([k, v]) => `### ${k}\n\n${v}\n`).join('\n');
+/**
+ * Build the Markdown body of a mocked GitHub Issue Form submission.
+ * @param {Record<string, string>} fields Field labels and submitted values.
+ * @returns {string} Issue-form Markdown.
+ */
+const body = (fields) => Object.entries(fields).map(([fieldLabel, fieldValue]) => `### ${fieldLabel}\n\n${fieldValue}\n`).join('\n');
 const bugFields = {
   'Bug summary': 'Notes frame will not open',
   'Steps to reproduce': 'Open the notes window and click the button',

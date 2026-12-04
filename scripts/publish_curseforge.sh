@@ -51,6 +51,10 @@ metadata="$(jq -nc --rawfile changelog "$notes" --arg displayName "$display_name
 temp_dir="$(mktemp -d)"
 trap 'rm -rf "$temp_dir"' EXIT
 
+# Record the CurseForge upload state in the GitHub release notes.
+# $1: Pending marker or confirmed CurseForge file ID marker.
+# Uses the current tag, notes file and temporary directory; propagates gh failures.
+# Side effects: writes a temporary notes file and updates the existing GitHub release.
 record_upload_status() {
     {
         cat "$notes"

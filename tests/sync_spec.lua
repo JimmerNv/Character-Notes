@@ -1,15 +1,34 @@
 -- CN4 import/export tests with WoW APIs mocked. No live client behavior is tested.
+--- Create a mock client frame with the methods required by this test.
+---@return table result Result of the operation.
 local function frame()
-    return { RegisterEvent = function() end, SetScript = function() end }
+    return { RegisterEvent =
+        --- Provide an intentionally empty callback for the mocked client.
+        function() end, SetScript =
+        --- Provide an intentionally empty callback for the mocked client.
+        function() end }
 end
 
 CreateFrame = frame
 SlashCmdList = {}
-GetLocale = function() return "enUS" end
-GetNormalizedRealmName = function() return "MoonGuard" end
-time = function() return 500 end
-DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+GetLocale =
+    --- Execute the registered callback; return `"enUS"`.
+    ---@return string text Returns `"enUS"`.
+    function() return "enUS" end
+GetNormalizedRealmName =
+    --- Execute the registered callback; return `"MoonGuard"`.
+    ---@return string text Returns `"MoonGuard"`.
+    function() return "MoonGuard" end
+time =
+    --- Execute the registered callback; return `500`.
+    ---@return number count Returns `500`.
+    function() return 500 end
+DEFAULT_CHAT_FRAME = { AddMessage =
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end }
 
+--- Load the addon modules into a fresh mocked client state.
+---@return any cn Returns `cn`.
 local function loadAddon()
     local cn = {}
     assert(loadfile("CharNotes/Strings.lua"))("ElvUI_CharNotes", cn)
@@ -43,7 +62,7 @@ assert(importedTag.showChat == true and importedTag.frameSize == 24)
 source.pendingOut = {}
 assert(source:QueueRecord(source:Get("Alice"), "G"))
 local guildPayload = {}
-for _, packet in ipairs(source.pendingOut) do
+for unusedIndex, packet in ipairs(source.pendingOut) do
     local part = packet.msg:match("^[GS]|%d+|%d+|%d+|([0-9A-F]+)$")
     guildPayload[#guildPayload + 1] = part
 end
@@ -55,9 +74,16 @@ local guildEntry = assert(guildTarget:Get("Alice"))
 assert(#guildEntry.tags == 0 and next(guildTarget.db.tags) == nil)
 
 -- Legacy CN2 data remains accepted and must not discard local tags when newer.
-local legacy = "CN2\n" .. (function()
+local legacy = "CN2\n" .. (
+    --- Execute the registered callback.
+    ---@return string text Result of the operation.
+    function()
     local raw = table.concat({"Alice-MoonGuard", "502", "legacy", "0", "0", "Legacy text"}, "\t")
-    return (raw:gsub(".", function(c) return string.format("%02X", string.byte(c)) end))
+    return (raw:gsub(".",
+        --- Transform the matched portion of the input text; return `string.format("%02X", string.byte(character))`.
+        ---@param character string Readable character identity.
+        ---@return string text Returns `string.format("%02X", string.byte(character))`.
+        function(character) return string.format("%02X", string.byte(character)) end))
 end)()
 assert(target:ImportData(legacy) == 1)
 assert(target:Get("Alice").tags[1] == imported.tags[1])

@@ -1,21 +1,31 @@
-local _, CN = ...
-local L = CN.L
+local addonName, CN = ...
+local translations = CN.L
 
 local frameBorders = setmetatable({}, {__mode = 'k'})
 local frameTagIcons = setmetatable({}, {__mode = 'k'})
 local frameTagParents = setmetatable({}, {__mode = 'k'})
 local tooltipKeys = setmetatable({}, {__mode = 'k'})
 
+--- Determine whether a frame can be accessed without using a forbidden or restricted object.
+---@param frame table UI frame passed to this function.
+---@return boolean usable Whether the frame can be safely inspected.
 local function canUseFrame(frame)
     if CN:IsSecret(frame) then return false end
     local kind = type(frame)
     return (kind == 'table' or kind == 'userdata') and (not frame.IsForbidden or not frame:IsForbidden())
 end
 
+--- Validate a nonempty readable unit identifier before calling client unit APIs.
+---@param unit string Client unit token.
+---@return boolean valid Whether the supplied unit token is readable and nonempty.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function isUnitToken(unit)
     return not CN:IsSecret(unit) and type(unit) == 'string' and unit ~= ''
 end
 
+--- Resolve a unit token from frame fields or its guarded unit attribute.
+---@param frame table UI frame passed to this function.
+---@return string|nil unit Readable unit identifier, or nil when unavailable.
 local function frameUnit(frame)
     local unit = frame.unit
     if isUnitToken(unit) then return unit end
@@ -24,52 +34,75 @@ local function frameUnit(frame)
     unit = frame.__unit
     if isUnitToken(unit) then return unit end
     if frame.GetAttribute then
-        local ok, attribute = pcall(frame.GetAttribute, frame, 'unit')
-        if ok and isUnitToken(attribute) then return attribute end
+        local success, attribute = pcall(frame.GetAttribute, frame, 'unit')
+        if success and isUnitToken(attribute) then return attribute end
     end
 end
 
+--- Retrieve the optional ElvUI unit-frame module through its public lookup API.
+---@return table|nil module Optional ElvUI UnitFrames module.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function elvUIUnitFrames()
-    local E = CN:GetElvUI()
-    if E and type(E.GetModule) == 'function' then
-        local ok, module = pcall(E.GetModule, E, 'UnitFrames', true)
-        if ok and type(module) == 'table' then return module end
+    local elvUI = CN:GetElvUI()
+    if elvUI and type(elvUI.GetModule) == 'function' then
+        local success, module = pcall(elvUI.GetModule, elvUI, 'UnitFrames', true)
+        if success and type(module) == 'table' then return module end
     end
 end
 
+--- Create four addon-owned border textures outside combat and cache them for the parent frame.
+---@param parent table Parent UI object for the created region.
+---@return table|nil textures Four border textures, or nil if creation is not permitted.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function makeBorder(parent)
     if InCombatLockdown and InCombatLockdown() then return nil end
     if not parent.CreateTexture then return nil end
-    local t = {}
-    local function line(point1, point2, x1, y1, x2, y2)
-        local tex = parent:CreateTexture(nil, 'OVERLAY', nil, 7)
-        tex:SetTexture('Interface\\Buttons\\WHITE8X8')
-        tex:SetVertexColor(1, .596, .333, 1)
-        tex:SetPoint(point1, parent, point1, x1, y1)
-        tex:SetPoint(point2, parent, point2, x2, y2)
-        return tex
+    local borderTextures = {}
+    --- Create and anchor a colored edge texture between the specified points on the parent frame.
+    ---@param point1 string First anchor point for the border edge.
+    ---@param point2 string Second anchor point for the border edge.
+    ---@param firstHorizontalOffset number Horizontal offset at the first anchor.
+    ---@param firstVerticalOffset number Vertical offset at the first anchor.
+    ---@param secondHorizontalOffset number Horizontal offset at the second anchor.
+    ---@param secondVerticalOffset number Vertical offset at the second anchor.
+    ---@return table texture Created border edge texture.
+    local function line(point1, point2, firstHorizontalOffset, firstVerticalOffset, secondHorizontalOffset, secondVerticalOffset)
+        local texture = parent:CreateTexture(nil, 'OVERLAY', nil, 7)
+        texture:SetTexture('Interface\\Buttons\\WHITE8X8')
+        texture:SetVertexColor(1, .596, .333, 1)
+        texture:SetPoint(point1, parent, point1, firstHorizontalOffset, firstVerticalOffset)
+        texture:SetPoint(point2, parent, point2, secondHorizontalOffset, secondVerticalOffset)
+        return texture
     end
-    t[1] = line('TOPLEFT', 'TOPRIGHT', 0, 0, 0, 0)
-    t[1]:SetHeight(3)
-    t[2] = line('BOTTOMLEFT', 'BOTTOMRIGHT', 0, 0, 0, 0)
-    t[2]:SetHeight(3)
-    t[3] = line('TOPLEFT', 'BOTTOMLEFT', 0, 0, 0, 0)
-    t[3]:SetWidth(3)
-    t[4] = line('TOPRIGHT', 'BOTTOMRIGHT', 0, 0, 0, 0)
-    t[4]:SetWidth(3)
-    frameBorders[parent] = t
-    return t
+    borderTextures[1] = line('TOPLEFT', 'TOPRIGHT', 0, 0, 0, 0)
+    borderTextures[1]:SetHeight(3)
+    borderTextures[2] = line('BOTTOMLEFT', 'BOTTOMRIGHT', 0, 0, 0, 0)
+    borderTextures[2]:SetHeight(3)
+    borderTextures[3] = line('TOPLEFT', 'BOTTOMLEFT', 0, 0, 0, 0)
+    borderTextures[3]:SetWidth(3)
+    borderTextures[4] = line('TOPRIGHT', 'BOTTOMRIGHT', 0, 0, 0, 0)
+    borderTextures[4]:SetWidth(3)
+    frameBorders[parent] = borderTextures
+    return borderTextures
 end
 
+--- Find the portrait region associated with a unit frame, if available.
+---@param frame table UI frame passed to this function.
+---@return table|nil portrait Associated portrait region, if found.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function portraitForFrame(frame)
     local portrait = frame.Portrait or frame.portrait or frame.PortraitTexture
     if portrait then return portrait end
     if frame.GetName then
-        local ok, name = pcall(frame.GetName, frame)
-        if ok and type(name) == 'string' then return _G[name .. 'Portrait'] end
+        local success, name = pcall(frame.GetName, frame)
+        if success and type(name) == 'string' then return _G[name .. 'Portrait'] end
     end
 end
 
+--- Locate or create a mouse-transparent display layer for unit-frame tag icons.
+---@param frame table UI frame passed to this function.
+---@return table parent Frame or overlay used to anchor the tag textures.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function tagIconParent(frame)
     -- ElvUI renders its health/power elements above textures created directly
     -- on the unit frame. Its RaisedElementParent is the intended overlay layer.
@@ -86,8 +119,8 @@ local function tagIconParent(frame)
     overlay:SetAllPoints(frame)
     overlay:EnableMouse(false)
     if frame.GetFrameLevel and overlay.SetFrameLevel then
-        local ok, level = pcall(frame.GetFrameLevel, frame)
-        if ok and not CN:IsSecret(level) and type(level) == 'number' then
+        local success, level = pcall(frame.GetFrameLevel, frame)
+        if success and not CN:IsSecret(level) and type(level) == 'number' then
             overlay:SetFrameLevel(level + 100)
         end
     end
@@ -95,6 +128,11 @@ local function tagIconParent(frame)
     return overlay
 end
 
+--- Update the unit-frame icon textures for the entry's frame-visible tags; hide unused textures and respect display settings.
+---@param frame table UI frame passed to this function.
+---@param entry table|nil Character or talent entry being processed.
+---@param enabled boolean Whether the requested setting or display is enabled.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function refreshTagIcons(frame, entry, enabled)
     local tags = enabled and CN:TagsForEntry(entry, 'frames') or {}
     local icons = frameTagIcons[frame]
@@ -151,7 +189,18 @@ local chatTagEvents = {
     'CHAT_MSG_EMOTE', 'CHAT_MSG_TEXT_EMOTE',
 }
 
-local function chatTagFilter(frame, _, message, author, ...)
+--- Process readable chat messages through the legacy/modern chat filter contract. Leave native ElvUI and WIM rendering paths alone when registered; otherwise prefix missing visible tag icons without blocking messages.
+---@param frame table UI frame passed to this function.
+---@param unusedArgument string Chat event identifier; intentionally unused by this filter.
+---@param message string Original chat event message text.
+---@param author string Chat event sender name.
+---@param ... any Remaining arguments supplied by the caller or client callback.
+---@return boolean suppress Always false; CharNotes does not suppress these messages.
+---@return string|nil message Replacement text only when adding a fallback icon prefix.
+---@return string|nil author Original sender for the replacement event.
+---@return ... eventArguments Original remaining event arguments when replacing the message.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
+local function chatTagFilter(frame, unusedArgument, message, author, ...)
     -- WIM uses Blizzard filters and its own string modifier. Keep them
     -- independent; the latter also supports non-default WIM chat formatting.
     -- Only aggregate counters are recorded. Never log player names/messages.
@@ -193,7 +242,7 @@ local function chatTagFilter(frame, _, message, author, ...)
     end
     stats.matched = stats.matched + 1
     local icons = {}
-    for _, tag in ipairs(tags) do
+    for unusedIndex, tag in ipairs(tags) do
         icons[#icons + 1] = '|T' .. tostring(tag.icon) .. ':16:16|t'
     end
     local prefix = table.concat(icons, ' ') .. ' '
@@ -203,6 +252,8 @@ local function chatTagFilter(frame, _, message, author, ...)
     return false, prefix .. message, author, ...
 end
 
+--- Register supported player-chat events with the available chat filter APIs, without registering the same path twice.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 function CN:InitializeChatTags()
     if not self.chatTagFilter then self.chatTagFilter = chatTagFilter end
     -- Retail-based WoW Forever clients use ChatFrameUtil, whereas older
@@ -218,14 +269,14 @@ function CN:InitializeChatTags()
     end
     if type(modern) ~= 'function' and type(legacy) ~= 'function' then return end
     local modernCount, legacyCount = 0, 0
-    for _, event in ipairs(chatTagEvents) do
+    for unusedIndex, event in ipairs(chatTagEvents) do
         local accepted = false
         if type(modern) == 'function' then
             if registration.modern[event] then
                 accepted = true
             else
-                local ok, acceptedByAPI = pcall(modern, event, chatTagFilter)
-                if ok and acceptedByAPI ~= false then
+                local success, acceptedByAPI = pcall(modern, event, chatTagFilter)
+                if success and acceptedByAPI ~= false then
                     registration.modern[event] = true
                     modernCount = modernCount + 1
                     accepted = true
@@ -235,8 +286,8 @@ function CN:InitializeChatTags()
         -- The legacy function is used only when modern registration is
         -- absent or failed, never twice for the same event on one pass.
         if not accepted and type(legacy) == 'function' and not registration.legacy[event] then
-            local ok, acceptedByAPI = pcall(legacy, event, chatTagFilter)
-            if ok and acceptedByAPI ~= false then
+            local success, acceptedByAPI = pcall(legacy, event, chatTagFilter)
+            if success and acceptedByAPI ~= false then
                 registration.legacy[event] = true
                 legacyCount = legacyCount + 1
             end
@@ -247,12 +298,17 @@ function CN:InitializeChatTags()
     end
 end
 
+--- Update PUNK highlighting and optional tag icons for a readable unit associated with a frame.
+---@param frame table UI frame passed to this function.
+---@param unit string Client unit token.
+---@param showTags boolean Whether tag icons should be displayed.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function refreshUnitFrame(frame, unit, showTags)
     if not canUseFrame(frame) then return end
     local visible = frame.IsVisible or frame.IsShown
     if not visible then return end
-    local ok, shown = pcall(visible, frame)
-    if not ok or CN:IsSecret(shown) or not shown then return end
+    local success, shown = pcall(visible, frame)
+    if not success or CN:IsSecret(shown) or not shown then return end
     local resolvedUnit = unit or frameUnit(frame)
     local key = CN:FromUnit(resolvedUnit)
     local entry = key and CN.db.entries[key]
@@ -260,23 +316,29 @@ local function refreshUnitFrame(frame, unit, showTags)
     local overlay = frameBorders[frame]
     if shouldShow and not overlay then overlay = makeBorder(frame) end
     if overlay then
-        for _, tex in ipairs(overlay) do tex:SetShown(shouldShow) end
+        for unusedIndex, texture in ipairs(overlay) do texture:SetShown(shouldShow) end
     end
     refreshTagIcons(frame, entry, showTags ~= false and entry and not entry.deleted)
 end
 
+--- Resolve a unit identity and test whether its active character note is marked PUNK.
+---@param unit string Client unit token.
+---@return boolean marked Whether the readable unit has an active PUNK note.
 function CN:IsPunkUnit(unit)
     if not self.db or not self.db.config.border then return false end
     local key = self:FromUnit(unit)
-    local e = key and self.db.entries[key]
-    return e and not e.deleted and e.punk or false
+    local characterEntry = key and self.db.entries[key]
+    return characterEntry and not characterEntry.deleted and characterEntry.punk or false
 end
 
+--- Refresh the visible compact group member frames.
+---@param group any Group supplied to this operation.
 local function refreshCompactGroup(group)
     if not canUseFrame(group) or type(group.memberUnitFrames) ~= 'table' then return end
-    for _, frame in ipairs(group.memberUnitFrames) do refreshUnitFrame(frame) end
+    for unusedIndex, frame in ipairs(group.memberUnitFrames) do refreshUnitFrame(frame) end
 end
 
+--- Refresh the supported native unit-frame displays without replacing their handlers.
 local function refreshBlizzardFrames()
     refreshUnitFrame(_G.PlayerFrame, 'player')
     refreshUnitFrame(_G.TargetFrame, 'target')
@@ -291,34 +353,35 @@ local function refreshBlizzardFrames()
     refreshCompactGroup(_G.CompactPartyFrame)
     local raid = _G.CompactRaidFrameContainer
     if canUseFrame(raid) and raid.GetChildren then
-        for _, frame in ipairs({raid:GetChildren()}) do
+        for unusedIndex, frame in ipairs({raid:GetChildren()}) do
             refreshUnitFrame(frame) -- Flat raid layout.
             refreshCompactGroup(frame) -- Grouped raid layout.
         end
     end
 end
 
+--- Refresh the supported Blizzard and optional ElvUI unit-frame markers.
 function CN:RefreshHighlights()
     if not self.db then return end
     refreshBlizzardFrames()
-    local UF = elvUIUnitFrames()
-    if UF and type(UF.units) == 'table' then
+    local unitFrames = elvUIUnitFrames()
+    if unitFrames and type(unitFrames.units) == 'table' then
         -- ElvUI stores these frames by their literal unit token. Preserve that
         -- token because current oUF frames expose it primarily as __unit and it
         -- may otherwise be unavailable on protected frames.
-        for unit, frame in pairs(UF.units) do
+        for unit, frame in pairs(unitFrames.units) do
             refreshUnitFrame(frame, isUnitToken(unit) and unit or nil)
         end
     end
     -- Keep explicit fallbacks for ElvUI versions which do not publish units or
     -- populate the table after Character Notes has initialized.
-    refreshUnitFrame((UF and UF.player) or _G.ElvUF_Player, 'player')
+    refreshUnitFrame((unitFrames and unitFrames.player) or _G.ElvUF_Player, 'player')
     refreshUnitFrame(_G.ElvUF_Target, 'target')
     refreshUnitFrame(_G.ElvUF_Focus, 'focus')
     refreshUnitFrame(_G.ElvUF_TargetTarget, 'targettarget')
     refreshUnitFrame(_G.ElvUF_MouseOver, 'mouseover')
     if C_NamePlate and C_NamePlate.GetNamePlates then
-        for _, plate in ipairs(C_NamePlate.GetNamePlates() or {}) do
+        for unusedIndex, plate in ipairs(C_NamePlate.GetNamePlates() or {}) do
             if canUseFrame(plate) then
                 local unit = plate.namePlateUnitToken
                 if not isUnitToken(unit) then
@@ -338,16 +401,20 @@ end
 -- a secret UnitName/UnitFullName result.
 local groupFrameUnits = setmetatable({}, {__mode = 'k'})
 
+--- Resolve a group unit from frame metadata or supported group-frame naming conventions.
+---@param frame table UI frame passed to this function.
+---@return string|nil unit Resolved group unit token, or nil for an unrecognized frame.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function groupUnitFromFrame(frame)
-    for _ = 1, 7 do
+    for unusedValue = 1, 7 do
         if not canUseFrame(frame) then return nil end
         local mapped = groupFrameUnits[frame]
         if mapped then return mapped end
         local unit = frameUnit(frame)
         if unit and (unit:match('^party%d+$') or unit:match('^raid%d+$')) then return unit end
         if frame.GetName then
-            local ok, name = pcall(frame.GetName, frame)
-            if ok and not CN:IsSecret(name) and type(name) == 'string' then
+            local success, name = pcall(frame.GetName, frame)
+            if success and not CN:IsSecret(name) and type(name) == 'string' then
                 local index = name:match('^ElvUF_Party(%d+)$')
                 if index and tonumber(index) <= 4 then return 'party' .. index end
                 index = name:match('^ElvUF_Raid(%d+)$')
@@ -355,18 +422,22 @@ local function groupUnitFromFrame(frame)
             end
         end
         if not frame.GetParent then return nil end
-        local ok, parent = pcall(frame.GetParent, frame)
-        if not ok then return nil end
+        local success, parent = pcall(frame.GetParent, frame)
+        if not success then return nil end
         frame = parent
     end
 end
 
 -- Fallback only to *readable* text which is already displayed in a unit
 -- tooltip. Do not extract/compare restricted tooltip strings or GUIDs.
+--- Resolve a normalized player identity from readable unit-tooltip text.
+---@param tip table Tooltip being inspected or decorated.
+---@return string|nil key Normalized character key from readable tooltip text.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function displayedNameKey(tip)
     if not tip.GetName then return nil end
-    local ok, tipName = pcall(tip.GetName, tip)
-    if not ok or CN:IsSecret(tipName) or type(tipName) ~= 'string' then return nil end
+    local success, tipName = pcall(tip.GetName, tip)
+    if not success or CN:IsSecret(tipName) or type(tipName) ~= 'string' then return nil end
     local line = _G[tipName .. 'TextLeft1']
     if not line or not line.GetText then return nil end
     local readOK, displayName = pcall(line.GetText, line)
@@ -380,14 +451,22 @@ local function displayedNameKey(tip)
     return key
 end
 
+--- Determine whether a tooltip represents a unit rather than an unrelated object.
+---@param tip table Tooltip being inspected or decorated.
+---@return boolean isUnit Whether the tooltip represents a unit.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 local function isUnitTooltip(tip)
     if tip.IsTooltipType and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
-        local ok, result = pcall(tip.IsTooltipType, tip, Enum.TooltipDataType.Unit)
-        if ok and not CN:IsSecret(result) then return result and true or false end
+        local success, result = pcall(tip.IsTooltipType, tip, Enum.TooltipDataType.Unit)
+        if success and not CN:IsSecret(result) then return result and true or false end
     end
     return true -- Older supported clients do not have IsTooltipType.
 end
 
+--- Append the applicable note and tag information to a readable player tooltip; avoid duplicate additions for the same tooltip identity.
+---@param tip table Tooltip being inspected or decorated.
+---@param knownGroupUnit string|nil Optional group unit token already resolved by the caller.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 function CN:TooltipUnit(tip, knownGroupUnit)
     if not self.db or not self.db.config.tooltip or not canUseFrame(tip) or not tip.AddLine then return end
     if not isUnitTooltip(tip) then return end
@@ -399,98 +478,122 @@ function CN:TooltipUnit(tip, knownGroupUnit)
         key = self:FromUnit(knownGroupUnit)
     end
     if not key and tip.GetUnit then
-        local ok, _, unit = pcall(tip.GetUnit, tip)
-        if ok and not self:IsSecret(unit) then key = self:FromUnit(unit) end
+        local success, unusedValue, unit = pcall(tip.GetUnit, tip)
+        if success and not self:IsSecret(unit) then key = self:FromUnit(unit) end
     end
     if not key and tip.GetOwner then
-        local ok, owner = pcall(tip.GetOwner, tip)
-        if ok then
+        local success, owner = pcall(tip.GetOwner, tip)
+        if success then
             local groupUnit = groupUnitFromFrame(owner)
             if groupUnit then key = self:FromUnit(groupUnit) end
         end
     end
     if not key then key = displayedNameKey(tip) end
-    local e = key and self.db.entries[key]
-    if not e or e.deleted then return end
+    local characterEntry = key and self.db.entries[key]
+    if not characterEntry or characterEntry.deleted then return end
     if tooltipKeys[tip] == key then return end
     tooltipKeys[tip] = key
-    local ignored = self:IsPlayerIgnored(e.name)
-    tip:AddLine('|cffff9855CharNotes' .. (e.punk and '  [PUNK]' or '') .. '|r' ..
-        (ignored and '  |cff7fb4ff' .. L.IGNORE_MARKER .. '|r' or ''))
-    local tooltipTags = self:TagsForEntry(e, 'tooltip')
+    local ignored = self:IsPlayerIgnored(characterEntry.name)
+    tip:AddLine('|cffff9855CharNotes' .. (characterEntry.punk and '  [PUNK]' or '') .. '|r' ..
+        (ignored and '  |cff7fb4ff' .. translations.IGNORE_MARKER .. '|r' or ''))
+    local tooltipTags = self:TagsForEntry(characterEntry, 'tooltip')
     if #tooltipTags > 0 then
         local parts = {}
-        for _, tag in ipairs(tooltipTags) do
+        for unusedIndex, tag in ipairs(tooltipTags) do
             parts[#parts + 1] = '|T' .. tag.icon .. ':16:16|t |cffffc56b' .. tag.name .. '|r'
         end
         tip:AddLine(table.concat(parts, '   '), 1, 1, 1, true)
     end
-    if e.note and e.note ~= '' then
-        tip:AddLine('|cffffffff' .. e.note:sub(1, 420):gsub('|', '||') .. '|r', 1, 1, 1, true)
+    if characterEntry.note and characterEntry.note ~= '' then
+        tip:AddLine('|cffffffff' .. characterEntry.note:sub(1, 420):gsub('|', '||') .. '|r', 1, 1, 1, true)
     end
     tip:Show()
 end
 
+--- Install additive tooltip post-hooks for supported group frames.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 function CN:HookGroupFrameTooltips()
     if not self:GetElvUI() then return end
-    local UF = elvUIUnitFrames()
+    local unitFrames = elvUIUnitFrames()
     local added = 0
+    --- Attach the unit tooltip callback to a named group frame when the frame is available.
+    ---@param unit string Client unit token.
+    ---@param globalName string Global name of the client frame to hook.
+    --- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
     local function hook(unit, globalName)
-        local frame = (UF and UF[unit]) or _G[globalName]
+        local frame = (unitFrames and unitFrames[unit]) or _G[globalName]
         if not canUseFrame(frame) or groupFrameUnits[frame] or not frame.HookScript then return end
-        local ok = pcall(frame.HookScript, frame, 'OnEnter', function()
+        local success = pcall(frame.HookScript, frame, 'OnEnter',
+            --- Run the guarded client operation by tooltip unit.
+            function()
             -- ElvUI normally sets the unit tooltip in its original OnEnter.
             local tip = _G.GameTooltip
             if not canUseFrame(tip) or not tip.IsShown then return end
             local visible, shown = pcall(tip.IsShown, tip)
             if visible and not CN:IsSecret(shown) and shown then CN:TooltipUnit(tip, unit) end
         end)
-        if ok then groupFrameUnits[frame] = unit; added = added + 1 end
+        if success then groupFrameUnits[frame] = unit; added = added + 1 end
     end
     for i = 1, 4 do hook('party' .. i, 'ElvUF_Party' .. i) end
     for i = 1, 40 do hook('raid' .. i, 'ElvUF_Raid' .. i) end
     self.groupTooltipHookCount = (self.groupTooltipHookCount or 0) + added
 end
 
+--- Initialize the tooltip, group-frame and chat icon display paths and their refresh events.
+--- Uses the guarded client/API path; unavailable or restricted data must not be forced into ordinary Lua operations.
 function CN:InitializeVisuals()
     self:InitializeChatTags()
     if self.InitializeElvUIChatIcons then self:InitializeElvUIChatIcons() end
     if self.InitializeWIM then self:InitializeWIM() end
-    local t = GameTooltip
-    if t then
+    local gameTooltip = GameTooltip
+    if gameTooltip then
+        --- Forget the previous decoration identity when a tooltip is cleared.
+        ---@param tip table Tooltip being inspected or decorated.
         local function clearTooltipKey(tip) tooltipKeys[tip] = nil end
-        t:HookScript('OnHide', clearTooltipKey)
-        pcall(t.HookScript, t, 'OnTooltipCleared', clearTooltipKey)
+        gameTooltip:HookScript('OnHide', clearTooltipKey)
+        pcall(gameTooltip.HookScript, gameTooltip, 'OnTooltipCleared', clearTooltipKey)
         if TooltipDataProcessor and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Unit then
-            TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tip) CN:TooltipUnit(tip) end)
+            TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit,
+                --- Decorate the unit tooltip after the client populates it by tooltip unit.
+                ---@param tip table Tooltip being inspected or decorated.
+                function(tip) CN:TooltipUnit(tip) end)
         else
-            t:HookScript('OnTooltipSetUnit', function(tip) CN:TooltipUnit(tip) end)
+            gameTooltip:HookScript('OnTooltipSetUnit',
+                --- Handle OnTooltipSetUnit from the client by tooltip unit.
+                ---@param tip table Tooltip being inspected or decorated.
+                function(tip) CN:TooltipUnit(tip) end)
         end
     end
     self:HookGroupFrameTooltips()
-    local ev = CreateFrame('Frame')
-    for _, event in ipairs({'PLAYER_TARGET_CHANGED', 'PLAYER_FOCUS_CHANGED', 'UPDATE_MOUSEOVER_UNIT',
+    local eventFrame = CreateFrame('Frame')
+    for unusedIndex, event in ipairs({'PLAYER_TARGET_CHANGED', 'PLAYER_FOCUS_CHANGED', 'UPDATE_MOUSEOVER_UNIT',
         'NAME_PLATE_UNIT_ADDED', 'NAME_PLATE_UNIT_REMOVED', 'UNIT_NAME_UPDATE', 'PLAYER_REGEN_ENABLED'}) do
-        ev:RegisterEvent(event)
+        eventFrame:RegisterEvent(event)
     end
-    ev:SetScript('OnEvent', function()
+    eventFrame:SetScript('OnEvent',
+        --- Dispatch the registered client event by hook group frame tooltips, refresh highlights.
+        function()
         CN:HookGroupFrameTooltips()
         CN:RefreshHighlights()
     end)
-    ev.elapsed = 0
-    ev.hookElapsed = 0
-    ev:SetScript('OnUpdate', function(self, dt)
-        self.hookElapsed = self.hookElapsed + dt
+    eventFrame.elapsed = 0
+    eventFrame.hookElapsed = 0
+    eventFrame:SetScript('OnUpdate',
+        --- Process the frame update by hook group frame tooltips, refresh highlights.
+        ---@param self table Object whose state this operation uses.
+        ---@param elapsedSeconds number Time elapsed in seconds.
+        function(self, elapsedSeconds)
+        self.hookElapsed = self.hookElapsed + elapsedSeconds
         if self.hookElapsed >= 3 then
             self.hookElapsed = 0
             CN:HookGroupFrameTooltips()
         end
-        self.elapsed = self.elapsed + dt
+        self.elapsed = self.elapsed + elapsedSeconds
         if self.elapsed >= .9 then
             self.elapsed = 0
             CN:RefreshHighlights()
         end
     end)
-    self.visualEvents = ev
+    self.visualEvents = eventFrame
     self:RefreshHighlights()
 end

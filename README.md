@@ -99,18 +99,28 @@ The runtime addon lives in `CharNotes/`. Its manifest targets Forever interface 
 Run the checks from the repository root:
 
 ```powershell
+python scripts/check_code_quality.py
 lua5.1 syntax_check.lua
 Get-ChildItem tests/*.lua | ForEach-Object { lua5.1 $_.FullName }
 lua5.1 feature_check.lua
 python -m unittest discover -s tests -p "test_*.py"
+node --test tests/test_issue_validator.cjs
 python scripts/build_release.py
 ```
+
+The structural quality gate checks descriptive Lua identifiers, adjacent function
+purpose comments, typed parameter and return annotations, Python function
+docstrings and single-letter bindings, and consistency of the root Lua/TOC
+mirror. It prints file and line diagnostics and exits nonzero for violations.
+Only conventional numeric Lua loop counters (`i`, `j`, `k`) are exempt from the
+single-letter rule. Semantic documentation quality, naming precision and
+live-client behavior still require review. No extra Python dependencies are required.
 
 The Lua tests use API mocks. It cannot validate protected APIs, the UI, ElvUI, or addon messaging in the actual WoW Forever client.
 
 ## Releases
 
-CI runs Lua syntax checks, mock tests, and the package build on branch pushes and pull requests.
+CI runs the code-quality gate, Lua syntax checks, mock tests, Python and JavaScript tests, and package build on branch pushes and pull requests. The release workflow enforces the same checks before publication.
 
 In the GitHub repository, open **Settings → Secrets and variables → Actions** and configure these values.
 

@@ -22,6 +22,11 @@ const FORMS = Object.freeze({
 
 const PLACEHOLDERS = new Set(['_no response_', 'no response', 'n/a', 'na', '-', 'none']);
 
+/**
+ * Parse the Markdown headings emitted by GitHub Issue Forms into a field map.
+ * @param {string} body The submitted issue body, treated only as text.
+ * @returns {Map<string, string>} Lowercase field labels and trimmed field values.
+ */
 function parseFields(body) {
   const fields = new Map();
   const sections = String(body || '').split(/^###\s+(.+?)\s*$/gm);
@@ -31,16 +36,29 @@ function parseFields(body) {
   return fields;
 }
 
+/**
+ * Determine whether a field contains a real response rather than a placeholder.
+ * @param {unknown} value Submitted field value, optionally surrounded by code fences.
+ * @returns {boolean} True if the cleaned value is nonempty and not a placeholder.
+ */
 function hasContent(value) {
   const cleaned = String(value || '').replace(/```[\w-]*\s*\n?/g, '').replace(/```/g, '').trim();
   return cleaned.length > 0 && !PLACEHOLDERS.has(cleaned.toLowerCase());
 }
 
+/**
+ * Validate the form label, title prefix and required visible fields of an issue.
+ * @param {{title?: string, body?: string, labels?: Array<string|{name: string}>}} issue GitHub issue data.
+ * @returns {{valid: boolean, errors: string[]}} Validation result and user-readable failures.
+ * @remarks Does not execute issue content or perform network requests.
+ */
 function validateIssue(issue) {
   const title = String(issue.title || '').trim();
   const body = String(issue.body || '');
-  const labels = (issue.labels || []).map(x => typeof x === 'string' ? x : x.name);
-  const kinds = Object.entries(FORMS).filter(([, value]) => labels.includes(value.label));
+  // Normalize both label representations returned by GitHub.
+  const labels = (issue.labels || []).map(label => typeof label === 'string' ? label : label.name);
+  // Keep only the report forms represented by a submitted issue label.
+  const kinds = Object.entries(FORMS).filter(([, formDefinition]) => labels.includes(formDefinition.label));
   const errors = [];
 
   if (kinds.length !== 1) {

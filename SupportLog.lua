@@ -1,4 +1,4 @@
-local _, CN = ...
+local addonName, CN = ...
 
 -- Diagnostic records are metadata only. Never accept note titles, note bodies,
 -- player names, chat messages or arbitrary UI labels as event details.
@@ -13,14 +13,18 @@ local allowed = {
     FUNCTION_CALL=true, FUNCTION_RETURN=true, FUNCTION_FAIL=true,
 }
 
+--- Read a usable integer timestamp from the available time API.
+---@return number timestamp Integer timestamp, falling back to zero when unavailable.
 local function now()
     if type(time) == 'function' then
-        local ok, value = pcall(time)
-        if ok and type(value) == 'number' then return math.floor(value) end
+        local operationSucceeded, value = pcall(time)
+        if operationSucceeded and type(value) == 'number' then return math.floor(value) end
     end
     return 0
 end
 
+--- Generate a persistent installation support identifier using the existing random-byte format.
+---@return string supportId Random installation identifier in UUID text format.
 local function uuid()
     -- Pseudorandom support ID, not a security credential. Not based on
     -- character/account names, notes, BattleTag or any other identifier.
@@ -35,10 +39,15 @@ local function uuid()
         table.concat(hex, '', 11, 16)
 end
 
+--- Keep only diagnostic records within the time and count limits.
+---@param log table Diagnostic log entries to filter.
+---@param cutoff number Earliest retained timestamp.
+---@param limit number Maximum number of retained entries.
+---@return table retainedRows Entries satisfying the configured age and count constraints.
 local function prune(log, cutoff, limit)
     if type(log) ~= 'table' then return {} end
     local kept = {}
-    for _, row in ipairs(log) do
+    for unusedIndex, row in ipairs(log) do
         if type(row) == 'table' and type(row.at) == 'number' and row.at >= cutoff and
             row.at <= now() + 60 and type(row.event) == 'string' then
             kept[#kept + 1] = row
@@ -48,17 +57,22 @@ local function prune(log, cutoff, limit)
     return kept
 end
 
+--- Initialize persistent diagnostic state, including the installation identifier and retained log.
 function CN:InitializeSupportLog()
-    local d = self.db
-    if not d then return end
-    if type(d.supportId) ~= 'string' or not d.supportId:match('^[a-f0-9]+%-[a-f0-9]+%-[a-f0-9]+%-[a-f0-9]+%-[a-f0-9]+$') or #d.supportId ~= 36 then
-        d.supportId = uuid()
+    local database = self.db
+    if not database then return end
+    if type(database.supportId) ~= 'string' or not database.supportId:match('^[a-f0-9]+%-[a-f0-9]+%-[a-f0-9]+%-[a-f0-9]+%-[a-f0-9]+$') or #database.supportId ~= 36 then
+        database.supportId = uuid()
     end
-    d.diagnosticLog = prune(d.diagnosticLog, now() - DAY, MAX_EVENTS)
-    if type(d.diagnosticErrors) ~= 'table' then d.diagnosticErrors = {} end
-    while #d.diagnosticErrors > MAX_ERRORS do table.remove(d.diagnosticErrors, 1) end
+    database.diagnosticLog = prune(database.diagnosticLog, now() - DAY, MAX_EVENTS)
+    if type(database.diagnosticErrors) ~= 'table' then database.diagnosticErrors = {} end
+    while #database.diagnosticErrors > MAX_ERRORS do table.remove(database.diagnosticErrors, 1) end
 end
 
+--- Append a bounded diagnostic event using the allowlisted event and detail policy.
+---@param event string Event identifier.
+---@param details any Allowed diagnostic detail value.
+--- Side effects: updates the applicable SavedVariables state.
 function CN:LogEvent(event, details)
     if not self.db or not allowed[event] then return end
     local maxLength = (event=='FUNCTION_CALL' or event=='FUNCTION_RETURN' or event=='FUNCTION_FAIL') and 320 or 120
@@ -128,6 +142,10 @@ local traceWords = {
 }
 
 -- phase: CALL, RETURN or FAIL. All keys and string values use fixed allowlists.
+--- Record an allowlisted function trace with redacted, bounded diagnostic parameters.
+---@param method string Diagnostic operation name.
+---@param phase string Diagnostic operation phase.
+---@param params table|nil Redacted diagnostic parameters.
 function CN:LogFunction(method, phase, params)
     if not self.db or not traceMethods[method] then return end
     local events = {CALL='FUNCTION_CALL', RETURN='FUNCTION_RETURN', FAIL='FUNCTION_FAIL'}
@@ -143,12 +161,12 @@ function CN:LogFunction(method, phase, params)
             end
         end
         table.sort(keys)
-        for _, key in ipairs(keys) do
+        for unusedIndex, key in ipairs(keys) do
             local value = params[key]
             local safe = false
             if self.IsSecret then
-                local ok, secret = pcall(self.IsSecret, self, value)
-                safe = ok and not secret
+                local operationSucceeded, secret = pcall(self.IsSecret, self, value)
+                safe = operationSucceeded and not secret
             else safe = true end
             if safe then
                 if traceNumbers[key] and type(value)=='number' and value >= 0 and value < 1000000000 and value%1 == 0 then
@@ -167,21 +185,30 @@ function CN:LogFunction(method, phase, params)
     self:LogEvent(event, method .. '(' .. table.concat(fields, ', ') .. ')')
 end
 
+--- Return the retained diagnostic event collection after applying the existing retention policy.
+---@return table rows Retained diagnostic rows, or an empty table before initialization.
+--- Side effects: updates the applicable SavedVariables state.
 function CN:GetDiagnosticLog()
     if not self.db then return {} end
     self.db.diagnosticLog = prune(self.db.diagnosticLog, now() - DAY, MAX_EVENTS)
     return self.db.diagnosticLog
 end
 
+--- Clear the stored diagnostic events using the addon diagnostic state.
+--- Side effects: updates the applicable SavedVariables state.
 function CN:ClearDiagnosticLog()
     if not self.db then return end
     self.db.diagnosticLog = {}
     self.db.diagnosticErrors = {}
 end
 
+--- Collect the diagnostic rows within the configured interval preceding an error timestamp.
+---@param self table Object whose state this operation uses.
+---@param stamp number Timestamp used as the reference for diagnostic retention.
+---@return table rows Copies of log entries in the error-context time interval.
 local function recent(self, stamp)
     local rows = {}
-    for _, row in ipairs(self:GetDiagnosticLog()) do
+    for unusedIndex, row in ipairs(self:GetDiagnosticLog()) do
         if row.at >= stamp - WINDOW and row.at <= stamp then
             rows[#rows + 1] = {at=row.at, event=row.event, detail=row.detail}
         end
@@ -189,6 +216,10 @@ local function recent(self, stamp)
     return rows
 end
 
+--- Capture a bounded error record and recent diagnostics. Raw error text is retained, so review it before sharing; no local variables or note contents are inspected.
+---@param source string Source label for the diagnostic error.
+---@param message string Raw error message, truncated before storage; review before sharing.
+--- Side effects: updates the applicable SavedVariables state.
 function CN:RecordDiagnosticError(source, message)
     if not self.db or type(source) ~= 'string' or type(message) ~= 'string' then return end
     local stamp = now()
@@ -198,7 +229,7 @@ function CN:RecordDiagnosticError(source, message)
     local signature = source .. ':' .. normalized:sub(1, 300)
     local errors = self.db.diagnosticErrors
     if type(errors) ~= 'table' then errors = {}; self.db.diagnosticErrors = errors end
-    for _, row in ipairs(errors) do
+    for unusedIndex, row in ipairs(errors) do
         if row.signature == signature then
             row.lastAt = stamp
             row.count = (tonumber(row.count) or 1) + 1
@@ -214,10 +245,14 @@ function CN:RecordDiagnosticError(source, message)
     while #errors > MAX_ERRORS do table.remove(errors, 1) end
 end
 
+--- Install the addon error-capture wrapper once while preserving the previous error handler.
 function CN:InstallErrorCapture()
     if self._diagnosticHandler or type(geterrorhandler) ~= 'function' or type(seterrorhandler) ~= 'function' then return end
     local previous = geterrorhandler()
     if type(previous) ~= 'function' then return end
+    --- Capture supported addon errors and delegate to the previous client error handler.
+    ---@param message string Chat, transport or diagnostic message handled by this function.
+    ---@return any result Return value of the previous client error handler, if any.
     local function handler(message)
         -- Keep other addons' errors out of our SavedVariables.
         if type(message) == 'string' and (message:find('CharNotes/', 1, true) or
@@ -226,13 +261,16 @@ function CN:InstallErrorCapture()
         end
         return previous(message)
     end
-    local ok = pcall(seterrorhandler, handler)
-    if ok then self._diagnosticHandler = handler end
+    local operationSucceeded = pcall(seterrorhandler, handler)
+    if operationSucceeded then self._diagnosticHandler = handler end
 end
 
+--- Render the supplied diagnostic rows as text for the support report.
+---@param rows table Ordered collection of rows to display or format.
+---@return string text Formatted diagnostic rows separated by line breaks.
 function CN:FormatDiagnosticContext(rows)
     local formatted = {}
-    for _, row in ipairs(rows or {}) do
+    for unusedIndex, row in ipairs(rows or {}) do
         if type(row) == 'table' then
             local when = type(date) == 'function' and date('%Y-%m-%d %H:%M:%S', row.at) or tostring(row.at)
             formatted[#formatted + 1] = when .. ' | ' .. tostring(row.event) .. ' | ' .. tostring(row.detail or '')
@@ -243,6 +281,9 @@ end
 
 -- Prepares a support-ready technical section; no notes, chats or talent builds.
 -- It is NOT sent automatically. Review error text before publication.
+--- Format the selected stored error and its diagnostic context; return nil when it is unavailable.
+---@param index number Index of the selected list entry.
+---@return string|nil report Selected error and diagnostic context, or nil if no record exists.
 function CN:GetDiagnosticErrorReport(index)
     local errorRow = self.db and self.db.diagnosticErrors and self.db.diagnosticErrors[index]
     if type(errorRow) ~= 'table' then return nil end
@@ -259,14 +300,14 @@ function CN:GetDiagnosticErrorReport(index)
         self:FormatDiagnosticContext(errorRow.context),
     }
     if type(GetBuildInfo) == 'function' then
-        local ok, version, build = pcall(GetBuildInfo)
-        if ok and not self:IsSecret(version) and not self:IsSecret(build) then
+        local operationSucceeded, version, build = pcall(GetBuildInfo)
+        if operationSucceeded and not self:IsSecret(version) and not self:IsSecret(build) then
             lines[#lines + 1] = 'WoW version/build: ' .. tostring(version) .. ' / ' .. tostring(build)
         end
     end
     if type(GetLocale) == 'function' then
-        local ok, locale = pcall(GetLocale)
-        if ok and not self:IsSecret(locale) then lines[#lines + 1] = 'Locale: ' .. tostring(locale) end
+        local operationSucceeded, locale = pcall(GetLocale)
+        if operationSucceeded and not self:IsSecret(locale) then lines[#lines + 1] = 'Locale: ' .. tostring(locale) end
     end
     return table.concat(lines, '\n')
 end

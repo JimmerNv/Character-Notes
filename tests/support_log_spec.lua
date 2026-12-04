@@ -1,12 +1,27 @@
 -- Lua 5.1 mock for diagnostics: no WoW UI is required.
 local current = 100000
+--- Execute the registered callback; return `current`.
+---@return any current Returns `current`.
 function time() return current end
+--- Execute the registered callback; return `'enUS'`.
+---@return string text Returns `'enUS'`.
 function GetLocale() return 'enUS' end
+--- Execute the registered callback; return `'TestRealm'`.
+---@return string text Returns `'TestRealm'`.
 function GetNormalizedRealmName() return 'TestRealm' end
+--- Provide an intentionally empty callback for the mocked client.
 function GetMacroIcons() end
-function CreateFrame() return {RegisterEvent=function() end, SetScript=function() end} end
+--- Execute the registered callback.
+---@return table result Result of the operation.
+function CreateFrame() return {RegisterEvent=
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end, SetScript=
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end} end
 SlashCmdList = {}
-DEFAULT_CHAT_FRAME = {AddMessage=function() end}
+DEFAULT_CHAT_FRAME = {AddMessage=
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end}
 local cn = {}
 assert(loadfile('CharNotes/Strings.lua'))('ElvUI_CharNotes', cn)
 assert(loadfile('CharNotes/Core.lua'))('ElvUI_CharNotes', cn)

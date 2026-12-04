@@ -10,9 +10,10 @@ FORMATS = re.compile(r'%(?:\d+\$)?[-+0 #]*\d*(?:\.\d+)?[disf]')
 
 class TalentLocaleTests(unittest.TestCase):
     def test_all_supported_locales_define_transfer_text(self):
+        """Verify that all supported locales define transfer text."""
         base = (ROOT / 'Strings.lua').read_text(encoding='utf-8')
         keys = set(PATTERN.findall(base))
-        names = {name for name, _ in keys}
+        names = {name for name, unused_translation in keys}
         self.assertIn('TRANSFER_REASON_CHOICE', names)
         self.assertIn('TRANSFER_CONFIRM', names)
         self.assertIn('TRANSFER_SUBMITTED', names)
@@ -25,6 +26,7 @@ class TalentLocaleTests(unittest.TestCase):
                                      'Lua format placeholders differ in ' + name)
 
     def test_talent_transfer_never_commits_for_the_player(self):
+        """Verify that talent transfer never commits for the player."""
         apply = (ROOT / 'TalentApply.lua').read_text(encoding='utf-8')
         self.assertNotIn('C_ClassTalents.CommitConfig(', apply)
         self.assertIn("return true, 'staged'", apply)

@@ -1,112 +1,260 @@
 -- Focused mocks for the planner, note persistence, and visible edit cursor.
+--- Provide a no-op test double for an optional client operation.
 local function noop() end
 local nativeTemplateAvailable=true
+--- Create a mock client frame with the methods required by this test.
+---@param kind string Operation or record type identifier.
+---@param name string Character or object name used by this operation.
+---@param parent table Parent UI object for the created region.
+---@param template any Template supplied to this operation.
+---@return any mockFrame Returns `mockFrame`.
 local function frame(kind, name, parent, template)
     if type(name)=='table' and parent==nil then parent=name end
-    local f = {kind=kind, parent=parent, children={}, textures={}, scripts={}, shown=true, text='', focus=false}
-    function f:SetScript(event, fn) self.scripts[event]=fn end
-    function f:GetScript(event) return self.scripts[event] end
-    function f:HookScript(event, fn)
+    local mockFrame = {kind=kind, parent=parent, children={}, textures={}, scripts={}, shown=true, text='', focus=false}
+    --- Emulate set script on the test UI object and retain the state needed by the test.
+    ---@param event string Event identifier.
+    ---@param callback function Action invoked by the surrounding operation.
+    function mockFrame:SetScript(event, callback) self.scripts[event]=callback end
+    --- Return the mock script state for the test client.
+    ---@param event string Event identifier.
+    ---@return any result Returns `self.scripts[event]`.
+    function mockFrame:GetScript(event) return self.scripts[event] end
+    --- Emulate hook script on the test UI object and retain the state needed by the test.
+    ---@param event string Event identifier.
+    ---@param callback function Action invoked by the surrounding operation.
+    function mockFrame:HookScript(event, callback)
         local old=self.scripts[event]
-        self.scripts[event]=function(...) if old then old(...) end; fn(...) end
+        self.scripts[event]=
+            --- Execute the registered callback.
+            ---@param ... any Remaining arguments supplied by the caller or client callback.
+            function(...) if old then old(...) end; callback(...) end
     end
-    function f:CreateTexture()
+    --- Execute the registered callback; return `texture`.
+    ---@return any texture Returns `texture`.
+    function mockFrame:CreateTexture()
         local texture=frame('Texture',self)
         self.textures[#self.textures+1]=texture
         return texture
     end
-    function f:CreateFontString() return frame('FontString',self) end
-    function f:CreateLine() return frame('Line',self) end
-    function f:Show() self.shown=true end
-    function f:Hide() self.shown=false; if self.scripts.OnHide then self.scripts.OnHide(self) end end
-    function f:IsShown() return self.shown end
-    function f:HasFocus() return self.focus end
-    function f:ClearFocus() self.focus=false end
-    function f:SetFocus()
+    --- Execute the registered callback; return `frame('FontString',self)`.
+    ---@return any result Returns `frame('FontString',self)`.
+    function mockFrame:CreateFontString() return frame('FontString',self) end
+    --- Execute the registered callback; return `frame('Line',self)`.
+    ---@return any result Returns `frame('Line',self)`.
+    function mockFrame:CreateLine() return frame('Line',self) end
+    --- Emulate show on the test UI object and retain the state needed by the test.
+    function mockFrame:Show() self.shown=true end
+    --- Emulate hide on the test UI object and retain the state needed by the test.
+    function mockFrame:Hide() self.shown=false; if self.scripts.OnHide then self.scripts.OnHide(self) end end
+    --- Return the mock shown state for the test client.
+    ---@return any result Returns `self.shown`.
+    function mockFrame:IsShown() return self.shown end
+    --- Return the mock focus state for the test client.
+    ---@return any result Returns `self.focus`.
+    function mockFrame:HasFocus() return self.focus end
+    --- Emulate clear focus on the test UI object and retain the state needed by the test.
+    function mockFrame:ClearFocus() self.focus=false end
+    --- Emulate set focus on the test UI object and retain the state needed by the test.
+    function mockFrame:SetFocus()
         self.focus=true
         if self.scripts.OnEditFocusGained then self.scripts.OnEditFocusGained(self) end
     end
-    function f:Insert(value)
+    --- Emulate insert on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:Insert(value)
         local position=self:GetCursorPosition()
         self.text=self.text:sub(1,position)..value..self.text:sub(position+1)
         self:SetCursorPosition(position+#value)
         if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self) end
     end
-    function f:SetHyperlinksEnabled(value) self.hyperlinks=value end
-    function f:SetAltArrowKeyMode(value) self.altArrowMode=value end
-    function f:SetHistoryLines(value) self.historyLines=value end
-    function f:EnableMouse(value) self.mouseEnabled=value end
-    function f:EnableMouseWheel(value) self.mouseWheelEnabled=value end
-    function f:GetCursorPosition() return rawget(self,'position') or 0 end
-    function f:SetCursorPosition(p)
+    --- Emulate set hyperlinks enabled on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:SetHyperlinksEnabled(value) self.hyperlinks=value end
+    --- Emulate set alt arrow key mode on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:SetAltArrowKeyMode(value) self.altArrowMode=value end
+    --- Emulate set history lines on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:SetHistoryLines(value) self.historyLines=value end
+    --- Emulate enable mouse on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:EnableMouse(value) self.mouseEnabled=value end
+    --- Emulate enable mouse wheel on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:EnableMouseWheel(value) self.mouseWheelEnabled=value end
+    --- Return the mock cursor position state for the test client.
+    ---@return any result Returns `rawget(self,'position') or 0`.
+    function mockFrame:GetCursorPosition() return rawget(self,'position') or 0 end
+    --- Emulate set cursor position on the test UI object and retain the state needed by the test.
+    ---@param cursorPosition any Cursor position supplied to this operation.
+    function mockFrame:SetCursorPosition(cursorPosition)
         self.cursorSetCalls=(self.cursorSetCalls or 0)+1
-        self.position=p
-        if self.scripts.OnCursorChanged then self.scripts.OnCursorChanged(self,p*7,-10,1,16) end
+        self.position=cursorPosition
+        if self.scripts.OnCursorChanged then self.scripts.OnCursorChanged(self,cursorPosition*7,-10,1,16) end
     end
-    function f:SetText(value) self.text=value end
-    function f:GetText() return self.text end
-    function f:SetHeight(h) self.height=h end
-    function f:GetHeight() return rawget(self,'height') or 300 end
-    function f:SetWidth(w) self.width=w end
-    function f:GetWidth() return rawget(self,'width') or 480 end
-    function f:GetFrameLevel() return 1 end
-    function f:GetObjectType() return self.kind end
-    function f:SetPoint(...) self.point={...} end
-    function f:SetFontString(v) self.fontString=v end
-    function f:GetFontString() return self.fontString end
-    function f:GetVerticalScroll() return rawget(self,'verticalScroll') or 0 end
-    function f:SetVerticalScroll(value) self.verticalScroll=value end
-    function f:GetVerticalScrollRange()
+    --- Emulate set text on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:SetText(value) self.text=value end
+    --- Return the mock text state for the test client.
+    ---@return any result Returns `self.text`.
+    function mockFrame:GetText() return self.text end
+    --- Emulate set height on the test UI object and retain the state needed by the test.
+    ---@param frameHeight number Requested frame height in UI units.
+    function mockFrame:SetHeight(frameHeight) self.height=frameHeight end
+    --- Return the mock height state for the test client.
+    ---@return any result Returns `rawget(self,'height') or 300`.
+    function mockFrame:GetHeight() return rawget(self,'height') or 300 end
+    --- Emulate set width on the test UI object and retain the state needed by the test.
+    ---@param frameWidth number Requested frame width in UI units.
+    function mockFrame:SetWidth(frameWidth) self.width=frameWidth end
+    --- Return the mock width state for the test client.
+    ---@return any result Returns `rawget(self,'width') or 480`.
+    function mockFrame:GetWidth() return rawget(self,'width') or 480 end
+    --- Return the mock frame level state for the test client.
+    ---@return number count Returns `1`.
+    function mockFrame:GetFrameLevel() return 1 end
+    --- Return the mock object type state for the test client.
+    ---@return any result Returns `self.kind`.
+    function mockFrame:GetObjectType() return self.kind end
+    --- Emulate set point on the test UI object and retain the state needed by the test.
+    ---@param ... any Remaining arguments supplied by the caller or client callback.
+    function mockFrame:SetPoint(...) self.point={...} end
+    --- Emulate set font string on the test UI object and retain the state needed by the test.
+    ---@param textRegion any Text region supplied to this operation.
+    function mockFrame:SetFontString(textRegion) self.fontString=textRegion end
+    --- Return the mock font string state for the test client.
+    ---@return any result Returns `self.fontString`.
+    function mockFrame:GetFontString() return self.fontString end
+    --- Return the mock vertical scroll state for the test client.
+    ---@return any result Returns `rawget(self,'verticalScroll') or 0`.
+    function mockFrame:GetVerticalScroll() return rawget(self,'verticalScroll') or 0 end
+    --- Emulate set vertical scroll on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:SetVerticalScroll(value) self.verticalScroll=value end
+    --- Return the mock vertical scroll range state for the test client.
+    ---@return number count Result of the operation.
+    function mockFrame:GetVerticalScrollRange()
         return math.max(0,(self.EditBox and self.EditBox:GetHeight() or 0)-self:GetHeight())
     end
-    function f:SetMinMaxValues(low,high) self.min,self.max=low,high end
-    function f:GetMinMaxValues() return rawget(self,'min') or 0,rawget(self,'max') or 0 end
-    function f:GetValue() return rawget(self,'value') or 0 end
-    function f:SetValue(value) self.value=value end
-    function f:GetThumbTexture() return frame('Texture',self) end
-    setmetatable(f,{__index=function(_,key)
+    --- Emulate set min max values on the test UI object and retain the state needed by the test.
+    ---@param low any Low supplied to this operation.
+    ---@param high any High supplied to this operation.
+    function mockFrame:SetMinMaxValues(low,high) self.min,self.max=low,high end
+    --- Return the mock min max values state for the test client.
+    ---@return any result Returns `rawget(self,'min') or 0`.
+    ---@return any result2 Returns `rawget(self,'max') or 0`.
+    function mockFrame:GetMinMaxValues() return rawget(self,'min') or 0,rawget(self,'max') or 0 end
+    --- Return the mock value state for the test client.
+    ---@return any result Returns `rawget(self,'value') or 0`.
+    function mockFrame:GetValue() return rawget(self,'value') or 0 end
+    --- Emulate set value on the test UI object and retain the state needed by the test.
+    ---@param value any Value supplied by the caller.
+    function mockFrame:SetValue(value) self.value=value end
+    --- Return the mock thumb texture state for the test client.
+    ---@return any result Returns `frame('Texture',self)`.
+    function mockFrame:GetThumbTexture() return frame('Texture',self) end
+    setmetatable(mockFrame,{__index=
+        --- Execute the registered callback; return `noop`.
+        ---@param unusedArgument any Callback argument intentionally not used.
+        ---@param key string Identifier used to select the corresponding record or option.
+        ---@return any noop Returns `noop`.
+        function(unusedArgument,key)
         if type(key)=='string' and key:match('^[A-Z]') then return noop end
     end})
-    if parent then parent.children[#parent.children+1]=f end
+    if parent then parent.children[#parent.children+1]=mockFrame end
     if kind=='ScrollFrame' and template=='InputScrollFrameTemplate' and nativeTemplateAvailable then
-        f.EditBox=frame('EditBox',nil,f)
-        f.CharCount=frame('FontString',nil,f)
-        f.EditBox:SetScript('OnTextChanged',function(self)
+        mockFrame.EditBox=frame('EditBox',nil,mockFrame)
+        mockFrame.CharCount=frame('FontString',nil,mockFrame)
+        mockFrame.EditBox:SetScript('OnTextChanged',
+            --- React to an edit-box text change.
+            ---@param self table Object whose state this operation uses.
+            function(self)
             self.nativeTextChanges=(self.nativeTextChanges or 0)+1
         end)
-        f.EditBox:SetScript('OnCursorChanged',function(self)
+        mockFrame.EditBox:SetScript('OnCursorChanged',
+            --- React to cursor movement.
+            ---@param self table Object whose state this operation uses.
+            function(self)
             self.nativeCursorChanges=(self.nativeCursorChanges or 0)+1
         end)
-        f:SetScript('OnMouseWheel',function(self,delta)
+        mockFrame:SetScript('OnMouseWheel',
+            --- Respond to mouse-wheel scrolling by get vertical scroll, set vertical scroll, get vertical scroll range.
+            ---@param self table Object whose state this operation uses.
+            ---@param delta number Requested rank change or scroll delta.
+            function(self,delta)
             local nextValue=self:GetVerticalScroll()-delta*35
             self:SetVerticalScroll(math.max(0,math.min(self:GetVerticalScrollRange(),nextValue)))
         end)
     end
-    return f
+    return mockFrame
 end
 CreateFrame=frame
 UIParent=frame('Frame')
 STANDARD_TEXT_FONT='Fonts\\FRIZQT__.TTF'
 ChatFontNormal={}
-GetLocale=function() return 'enUS' end
-GetNormalizedRealmName=function() return 'MoonGuard' end
-UnitClass=function() return 'Warrior','WARRIOR' end
-time=function() return 1000 end
-date=function() return 'today' end
+GetLocale=
+    --- Execute the registered callback; return `'enUS'`.
+    ---@return string text Returns `'enUS'`.
+    function() return 'enUS' end
+GetNormalizedRealmName=
+    --- Execute the registered callback; return `'MoonGuard'`.
+    ---@return string text Returns `'MoonGuard'`.
+    function() return 'MoonGuard' end
+UnitClass=
+    --- Execute the registered callback.
+    ---@return string text Returns `'Warrior'`.
+    ---@return string reason Returns `'WARRIOR'`.
+    function() return 'Warrior','WARRIOR' end
+time=
+    --- Execute the registered callback; return `1000`.
+    ---@return number count Returns `1000`.
+    function() return 1000 end
+date=
+    --- Execute the registered callback; return `'today'`.
+    ---@return string text Returns `'today'`.
+    function() return 'today' end
 local shiftDown=false
-IsShiftKeyDown=function() return shiftDown end
+IsShiftKeyDown=
+    --- Execute the registered callback; return `shiftDown`.
+    ---@return any shiftDown Returns `shiftDown`.
+    function() return shiftDown end
 local controlDown=false
-IsControlKeyDown=function() return controlDown end
+IsControlKeyDown=
+    --- Execute the registered callback; return `controlDown`.
+    ---@return any controlDown Returns `controlDown`.
+    function() return controlDown end
 local posted,opened
 ChatFrameUtil={
-    InsertLink=function() return false end,
-    GetActiveWindow=function() return nil end,
-    OpenChat=function(value) posted=value end,
+    InsertLink=
+        --- Execute the registered callback; return `false`.
+        ---@return boolean false Returns `false`.
+        function() return false end,
+    GetActiveWindow=
+        --- Execute the registered callback; return `nil`.
+        ---@return nil result Result of the operation or nil when unavailable.
+        function() return nil end,
+    OpenChat=
+        --- Execute the registered callback.
+        ---@param value any Value supplied by the caller.
+        function(value) posted=value end,
 }
-SetItemRef=function(link,text) opened={link,text} end
-hooksecurefunc=function(tbl,name,handler)
-    local old=tbl[name]
-    tbl[name]=function(...)
+SetItemRef=
+    --- Execute the registered callback.
+    ---@param link any Link supplied to this operation.
+    ---@param text any Text supplied to this operation.
+    function(link,text) opened={link,text} end
+hooksecurefunc=
+    --- Handle the post-hook without replacing the original client function.
+    ---@param collection any Collection supplied to this operation.
+    ---@param name string Character or object name used by this operation.
+    ---@param handler function Handler invoked when the action is triggered.
+    function(collection,name,handler)
+    local old=collection[name]
+    collection[name]=
+        --- Execute the registered callback; return `result`.
+        ---@param ... any Remaining arguments supplied by the caller or client callback.
+        ---@return any result Returns `result`.
+        function(...)
         local result=old(...)
         handler(...)
         return result
@@ -114,15 +262,30 @@ hooksecurefunc=function(tbl,name,handler)
 end
 SlashCmdList={}
 DEFAULT_CHAT_FRAME={AddMessage=noop}
-C_Spell={GetSpellInfo=function(id) return {name='Talent '..id,iconID=134400} end,
-    GetSpellLink=function(id) return '|cff71d5ff|Hspell:'..id..'|h[Talent '..id..']|h|r' end}
+C_Spell={GetSpellInfo=
+    --- Execute the registered callback; return `{name='Talent '..id,iconID=134400}`.
+    ---@param id any Identifier for the selected record, tag, node or build.
+    ---@return table result Returns `{name='Talent '..id,iconID=134400}`.
+    function(id) return {name='Talent '..id,iconID=134400} end,
+    GetSpellLink=
+        --- Execute the registered callback; return `'|cff71d5ff|Hspell:'..id..'|h[Talent '..id..']|h|r'`.
+        ---@param id any Identifier for the selected record, tag, node or build.
+        ---@return string text Returns `'|cff71d5ff|Hspell:'..id..'|h[Talent '..id..']|h|r'`.
+        function(id) return '|cff71d5ff|Hspell:'..id..'|h[Talent '..id..']|h|r' end}
 LOCALIZED_CLASS_NAMES_MALE={WARRIOR='Warrior'}
 GameTooltip=frame('Tooltip')
-function GameTooltip:SetTraitEntry(_,rank) self.rank=rank end
+--- Emulate set trait entry on the test UI object and retain the state needed by the test.
+---@param unusedArgument any Callback argument intentionally not used.
+---@param rank number Talent rank to validate.
+function GameTooltip:SetTraitEntry(unusedArgument,rank) self.rank=rank end
+--- Provide an intentionally empty callback for the mocked client.
 function GameTooltip:AddLine() end
+--- Emulate set owner on the test UI object and retain the state needed by the test.
 function GameTooltip:SetOwner() end
 
 local cn={}
+--- Load the requested source file using the mocked addon namespace.
+---@param name string Character or object name used by this operation.
 local function load(name)
     assert(loadfile('CharNotes/'..name..'.lua'))('ElvUI_CharNotes',cn)
 end
@@ -156,11 +319,19 @@ local model={class='WARRIOR',cap=4,nodes={[101]=node},trees={
     {index=2,name='Fury',cols=4,rows=7,nodes={}},
     {index=3,name='Protection',cols=4,rows=7,nodes={}},
 }}
-cn.talents.model=function() return model end
+cn.talents.model=
+    --- Execute the registered callback; return `model`.
+    ---@return any model Returns `model`.
+    function() return model end
 cn.window=frame('Frame',UIParent)
 local note={shown=true,build=nil,builds={},dirty=false}
+--- Return the mock shown state for the test client.
+---@return any result Returns `self.shown`.
 function note:IsShown() return self.shown end
+--- Execute the registered callback.
 function note.markDirty() note.dirty=true end
+--- Execute the registered callback by refresh build label.
+---@param build table Talent build with ranks and choices.
 function note:setBuild(build)
     self.build=cn.talents.copy(build)
     self.builds[1]={name='Build 1',build=cn.talents.copy(build)}
@@ -168,11 +339,13 @@ function note:setBuild(build)
     self.markDirty()
     self:refreshBuildLabel()
 end
+--- Execute the registered callback.
 function note:refreshBuildLabel()
     assert(self==note, 'build label must receive its notebook instance')
     self.labelRefreshes=(self.labelRefreshes or 0)+1
 end
 cn.notebook=note
+--- Emulate show window on the test UI object and retain the state needed by the test.
 function cn:ShowWindow() error('opening the planner hid the note') end
 cn:ShowTalentPlanner(true)
 assert(cn.planner.parent==UIParent and cn.planner.note==note and note:IsShown(),
@@ -198,6 +371,7 @@ assert(cn.planner.build.ranks[101]==1,'saved build reopens from note')
 -- Opening a blank general note and selecting an existing one must not ask to
 -- discard unchanged content; actual edits still require confirmation.
 cn.notebook=nil
+--- Emulate show window on the test UI object and retain the state needed by the test.
 function cn:ShowWindow() self.window:Show() end
 cn:ShowNotebook()
 local notebook=cn.notebook
@@ -209,9 +383,13 @@ assert(not notebook.body.scripts.OnMouseDown and not notebook.body.scripts.OnMou
     'selection and arrow movement remain under native EditBox control')
 notebook.title.scripts.OnTextChanged(notebook.title)
 assert(not notebook.isDirty(),'spurious text-change events must not mark it dirty')
+--- Find a button in the mock UI by its requested label.
+---@param root table Root menu or UI container.
+---@param key string Identifier used to select the corresponding record or option.
+---@return any result Result of the operation.
 local function findButton(root,key)
     if root.kind=='Button' and root.key==key then return root end
-    for _,child in ipairs(root.children) do
+    for unusedIndex,child in ipairs(root.children) do
         local result=findButton(child,key)
         if result then return result end
     end
@@ -225,9 +403,13 @@ savedButton.scripts.OnClick(savedButton)
 assert(notebook.id==nil and notebook.isDirty(),'changed draft requires a discard decision')
 cn:ShowGeneralShareDialog(id)
 local share=cn.generalShareWindow
+--- Find a text-labeled button in the mock UI.
+---@param root table Root menu or UI container.
+---@param value any Value supplied by the caller.
+---@return any result Result of the operation.
 local function findTextButton(root,value)
     if root.kind=='Button' and root.text==value then return root end
-    for _,child in ipairs(root.children) do
+    for unusedIndex,child in ipairs(root.children) do
         local result=findTextButton(child,value)
         if result then return result end
     end
@@ -238,6 +420,11 @@ assert(share.status.text==cn.L.SAVE_BEFORE_SHARE,'unsaved edits cannot be shared
 notebook.loadNote(id)
 share.chooseChannel('GUILD')
 local sent
+--- Execute the registered callback.
+---@param noteID any Note id supplied to this operation.
+---@param channel string Addon-message or chat channel identifier.
+---@return boolean true Returns `true`.
+---@return number value2 Returns `2`.
 function cn:ShareGeneralNote(noteID,channel) sent={noteID,channel}; return true,2 end
 shareButton.scripts.OnClick()
 assert(sent[1]==id and sent[2]=='GUILD' and share.status.text==cn.L.GENERAL_QUEUED:format(2),
@@ -281,9 +468,12 @@ assert(notebook.builds[2].build.ranks[101]==2 and
     'control-click inserts a talent link without assigning a point')
 cn.planner:Hide()
 cn:ShowNoteBuilds()
+--- Locate the requested mock edit box.
+---@param root table Root menu or UI container.
+---@return any result Result of the operation.
 local function findEdit(root)
     if root.kind=='EditBox' then return root end
-    for _,child in ipairs(root.children) do
+    for unusedIndex,child in ipairs(root.children) do
         local result=findEdit(child)
         if result then return result end
     end
@@ -359,11 +549,19 @@ cn.planner.model=model
 cn.planner.build={class='WARRIOR',ranks={[101]=2},choices={}}
 local originalPreview=cn.talents.previewTransfer
 local originalApply=cn.talents.applyTransfer
-cn.talents.previewTransfer=function()
+cn.talents.previewTransfer=
+    --- Execute the registered callback; return `{steps={{node=101,entry=111,rank=2,previous=1}},remaining=0,retained=0}`.
+    ---@return table result Returns `{steps={{node=101,entry=111,rank=2,previous=1}},remaining=0,retained=0}`.
+    function()
     return {steps={{node=101,entry=111,rank=2,previous=1}},remaining=0,retained=0}
 end
 local applied=0
-cn.talents.applyTransfer=function()
+cn.talents.applyTransfer=
+    --- Execute the registered callback.
+    ---@return boolean true Returns `true`.
+    ---@return string reason Returns `'staged'`.
+    ---@return number value3 Returns `1`.
+    function()
     applied=applied+1
     return true,'staged',1
 end

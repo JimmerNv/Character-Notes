@@ -16,3 +16,7 @@ Logs/
 # Python test/build caches
 __pycache__/
 *.py[cod]
+
+# Local AI agent instructions (never commit or publish)
+AGENTS.md
+AGENTS.local.md

@@ -12,6 +12,7 @@ SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts/generate_release
 
 class ReleaseNotesTests(unittest.TestCase):
     def setUp(self):
+        """Create an isolated temporary Git repository for release-note tests."""
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = self.temp.name
@@ -20,12 +21,15 @@ class ReleaseNotesTests(unittest.TestCase):
         self.git("config", "user.name", "Release test")
 
     def git(self, *args):
+        """Run a Git command in the temporary repository. Args: *args, Git arguments. Returns: stripped command output."""
         return subprocess.check_output(["git", *args], cwd=self.root, text=True)
 
     def commit(self, message):
+        """Create a test commit with the supplied commit message. Args: message, complete Git commit message."""
         self.git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", message)
 
     def notes(self):
+        """Generate release notes for the current test tag. Returns: Markdown output."""
         self.git("tag", "v2.0.0")
         return subprocess.check_output(
             [sys.executable, str(SCRIPT), "--tag", "v2.0.0", "--product", "CharNotes"],
@@ -33,6 +37,7 @@ class ReleaseNotesTests(unittest.TestCase):
         )
 
     def test_only_public_types_since_previous_tag(self):
+        """Verify that only public types since previous tag."""
         self.commit("feat: old release feature")
         self.git("tag", "v1.0.0")
         for message in (
@@ -56,6 +61,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("old release feature", notes)
 
     def test_first_release_includes_public_history(self):
+        """Verify that first release includes public history."""
         self.commit("feat: first public feature")
         self.commit("fix: first public fix")
         notes = self.notes()
@@ -63,6 +69,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("first public fix", notes)
 
     def test_full_multiline_body_is_preserved(self):
+        """Verify that full multiline body is preserved."""
         self.commit("feat: previous release")
         self.git("tag", "v1.0.0")
         body = (
@@ -83,6 +90,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("INTERNAL BODY MUST STAY PRIVATE", notes)
 
     def test_subject_only_commit_does_not_consume_next_record(self):
+        """Verify that subject only commit does not consume next record."""
         self.commit("feat: subject only")
         self.commit("fix: with details\n\n- Detail for the second commit.")
         notes = self.notes()
@@ -91,6 +99,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("  - Detail for the second commit.", notes)
 
     def test_release_without_public_changes_has_fallback(self):
+        """Verify that release without public changes has fallback."""
         self.commit("feat: old feature")
         self.git("tag", "v1.0.0")
         self.commit("ci: update workflow")

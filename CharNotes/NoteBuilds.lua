@@ -1,6 +1,7 @@
-local _, CN = ...
-local W, L, P = CN.widgets, CN.L, CN.talents
+local addonName, CN = ...
+local widgetFactory, translations, talentModel = CN.widgets, CN.L, CN.talents
 
+--- Create or display the attached-build management dialog for the current notebook.
 function CN:ShowNoteBuilds()
     if self.LogFunction then self:LogFunction('CN.ShowNoteBuilds','CALL',
         {noteOpen=self.notebook and self.notebook:IsShown() or false}) end
@@ -10,122 +11,146 @@ function CN:ShowNoteBuilds()
         return
     end
     if not self.noteBuildsWindow then
-        local f = CreateFrame('Frame','ElvUICharNotesBuilds',UIParent)
-        f:SetSize(680,470)
-        f:SetPoint('CENTER')
-        f:SetFrameStrata('FULLSCREEN_DIALOG')
-        f:SetClampedToScreen(true)
-        f:SetMovable(true)
-        f:EnableMouse(true)
-        f:RegisterForDrag('LeftButton')
-        f:SetScript('OnDragStart',f.StartMoving)
-        f:SetScript('OnDragStop',f.StopMovingOrSizing)
-        W.backdrop(f)
-        self.noteBuildsWindow = f
-        W.action(f,'X',28,636,-12,function() f:Hide() end)
-        W.caption(f,L.MANAGE_BUILDS,20,-18,16)
-        W.caption(f,L.BUILD_MANAGER_HINT,20,-48,11)
-        local list = W.list(f,20,-87,245,320)
-        W.caption(f,L.BUILD_NAME,290,-89)
-        local name = W.edit(f,352,28)
+        local buildManagerWindow = CreateFrame('Frame','ElvUICharNotesBuilds',UIParent)
+        buildManagerWindow:SetSize(680,470)
+        buildManagerWindow:SetPoint('CENTER')
+        buildManagerWindow:SetFrameStrata('FULLSCREEN_DIALOG')
+        buildManagerWindow:SetClampedToScreen(true)
+        buildManagerWindow:SetMovable(true)
+        buildManagerWindow:EnableMouse(true)
+        buildManagerWindow:RegisterForDrag('LeftButton')
+        buildManagerWindow:SetScript('OnDragStart',buildManagerWindow.StartMoving)
+        buildManagerWindow:SetScript('OnDragStop',buildManagerWindow.StopMovingOrSizing)
+        widgetFactory.backdrop(buildManagerWindow)
+        self.noteBuildsWindow = buildManagerWindow
+        widgetFactory.action(buildManagerWindow,'X',28,636,-12,
+            --- Execute the registered callback by hide.
+            function() buildManagerWindow:Hide() end)
+        widgetFactory.caption(buildManagerWindow,translations.MANAGE_BUILDS,20,-18,16)
+        widgetFactory.caption(buildManagerWindow,translations.BUILD_MANAGER_HINT,20,-48,11)
+        local list = widgetFactory.list(buildManagerWindow,20,-87,245,320)
+        widgetFactory.caption(buildManagerWindow,translations.BUILD_NAME,290,-89)
+        local name = widgetFactory.edit(buildManagerWindow,352,28)
         name:SetMaxLetters(60)
         name:SetPoint('TOPLEFT',290,-112)
-        local status = W.caption(f,'',290,-300,12)
+        local status = widgetFactory.caption(buildManagerWindow,'',290,-300,12)
         status:SetWidth(350)
         status:SetJustifyH('LEFT')
         local pendingRemoval
+        --- Return the notebook that owns the displayed build collection.
+        ---@return table|nil notebook Current notebook frame, if initialized.
         local function current() return CN.notebook end
+        --- Refresh the build-manager rows and controls from the notebook's current selection.
         local function refresh()
-            local n = current()
+            local noteEditor = current()
             local rows = {}
-            for i, entry in ipairs(n.builds) do
+            for buildIndex, entry in ipairs(noteEditor.builds) do
                 local class = entry.build.class
                 local label = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class] or class
-                rows[#rows+1] = {key=i,label=(entry.name..'  ·  '..label):gsub('|','||')}
+                rows[#rows+1] = {key=buildIndex,label=(entry.name..'  ·  '..label):gsub('|','||')}
             end
-            list(rows,function(index)
+            list(rows,
+                --- Execute the registered callback.
+                ---@param index number Index of the selected list entry.
+                function(index)
                 pendingRemoval = nil
-                n:selectBuild(index)
-                name:SetText(n.builds[index].name)
+                noteEditor:selectBuild(index)
+                name:SetText(noteEditor.builds[index].name)
                 status:SetText('')
                 refresh()
-            end,n.activeBuild)
-            if n.activeBuild and not n.builds[n.activeBuild] then n.activeBuild=nil end
+            end,noteEditor.activeBuild)
+            if noteEditor.activeBuild and not noteEditor.builds[noteEditor.activeBuild] then noteEditor.activeBuild=nil end
         end
-        f.refresh = refresh
-        f.open = function()
+        buildManagerWindow.refresh = refresh
+        buildManagerWindow.open =
+            --- Execute the registered callback by show, raise.
+            function()
             pendingRemoval = nil
-            local n=current()
-            name:SetText(n.builds[n.activeBuild] and n.builds[n.activeBuild].name or '')
+            local noteEditor=current()
+            name:SetText(noteEditor.builds[noteEditor.activeBuild] and noteEditor.builds[noteEditor.activeBuild].name or '')
             status:SetText('')
             refresh()
-            f:Show()
-            f:Raise()
+            buildManagerWindow:Show()
+            buildManagerWindow:Raise()
         end
-        W.action(f,L.RENAME_BUILD,170,290,-159,function()
-            local n=current()
-            local ok, err=n:renameBuild(n.activeBuild,name:GetText())
-            status:SetText(ok and L.BUILD_RENAMED or err)
+        widgetFactory.action(buildManagerWindow,translations.RENAME_BUILD,170,290,-159,
+            --- Execute the registered callback.
+            function()
+            local noteEditor=current()
+            local operationSucceeded, errorMessage=noteEditor:renameBuild(noteEditor.activeBuild,name:GetText())
+            status:SetText(operationSucceeded and translations.BUILD_RENAMED or errorMessage)
             pendingRemoval=nil
             refresh()
         end)
-        W.action(f,L.NEW_BUILD,170,472,-159,function()
-            local n=current()
-            local currentName=n.builds[n.activeBuild] and n.builds[n.activeBuild].name
+        widgetFactory.action(buildManagerWindow,translations.NEW_BUILD,170,472,-159,
+            --- Execute the registered callback.
+            function()
+            local noteEditor=current()
+            local currentName=noteEditor.builds[noteEditor.activeBuild] and noteEditor.builds[noteEditor.activeBuild].name
             local newName=name:GetText()
             if newName==currentName then newName=nil end
-            local index, err=n:addBuild(newName,P.blank(n.build and n.build.class))
-            if not index then status:SetText(err); return end
+            local index, errorMessage=noteEditor:addBuild(newName,talentModel.blank(noteEditor.build and noteEditor.build.class))
+            if not index then status:SetText(errorMessage); return end
             pendingRemoval=nil
-            name:SetText(n.builds[index].name)
-            status:SetText(L.BUILD_ADDED)
+            name:SetText(noteEditor.builds[index].name)
+            status:SetText(translations.BUILD_ADDED)
             refresh()
         end)
-        W.action(f,L.EDIT_BUILD,352,290,-202,function()
-            local n=current()
-            if not n.activeBuild then status:SetText(L.SELECT_BUILD); return end
-            f:Hide()
+        widgetFactory.action(buildManagerWindow,translations.EDIT_BUILD,352,290,-202,
+            --- Execute the registered callback by hide, show talent planner.
+            function()
+            local noteEditor=current()
+            if not noteEditor.activeBuild then status:SetText(translations.SELECT_BUILD); return end
+            buildManagerWindow:Hide()
             CN:ShowTalentPlanner(true)
         end)
-        W.action(f,L.DUPLICATE,170,290,-245,function()
-            local n=current()
-            local original=n.builds[n.activeBuild]
-            if not original then status:SetText(L.SELECT_BUILD); return end
-            local i,newName=2
+        widgetFactory.action(buildManagerWindow,translations.DUPLICATE,170,290,-245,
+            --- Execute the registered callback.
+            function()
+            local noteEditor=current()
+            local original=noteEditor.builds[noteEditor.activeBuild]
+            if not original then status:SetText(translations.SELECT_BUILD); return end
+            local duplicateNumber,newName=2
             repeat
-                local suffix=' ('..i..')'
+                local suffix=' ('..duplicateNumber..')'
                 newName=original.name:sub(1,60-#suffix)..suffix
-                i=i+1
+                duplicateNumber=duplicateNumber+1
                 local duplicate=false
-                for _, entry in ipairs(n.builds) do
+                for unusedIndex, entry in ipairs(noteEditor.builds) do
                     if entry.name:lower()==newName:lower() then duplicate=true; break end
                 end
                 if not duplicate then break end
-            until i>100
-            local index,err=n:addBuild(newName,original.build)
-            if not index then status:SetText(err); return end
+            until duplicateNumber>100
+            local index,errorMessage=noteEditor:addBuild(newName,original.build)
+            if not index then status:SetText(errorMessage); return end
             pendingRemoval=nil
-            name:SetText(n.builds[index].name)
-            status:SetText(L.BUILD_ADDED)
+            name:SetText(noteEditor.builds[index].name)
+            status:SetText(translations.BUILD_ADDED)
             refresh()
         end)
-        W.action(f,L.REMOVE,170,472,-245,function()
-            local n=current()
-            if not n.activeBuild then status:SetText(L.SELECT_BUILD); return end
-            if pendingRemoval~=n.activeBuild then
-                pendingRemoval=n.activeBuild
-                status:SetText(L.REMOVE_BUILD_CONFIRM)
+        widgetFactory.action(buildManagerWindow,translations.REMOVE,170,472,-245,
+            --- Execute the registered callback.
+            function()
+            local noteEditor=current()
+            if not noteEditor.activeBuild then status:SetText(translations.SELECT_BUILD); return end
+            if pendingRemoval~=noteEditor.activeBuild then
+                pendingRemoval=noteEditor.activeBuild
+                status:SetText(translations.REMOVE_BUILD_CONFIRM)
                 return
             end
-            n:removeBuild(n.activeBuild)
+            noteEditor:removeBuild(noteEditor.activeBuild)
             pendingRemoval=nil
-            name:SetText(n.builds[n.activeBuild] and n.builds[n.activeBuild].name or '')
-            status:SetText(L.BUILD_REMOVED)
+            name:SetText(noteEditor.builds[noteEditor.activeBuild] and noteEditor.builds[noteEditor.activeBuild].name or '')
+            status:SetText(translations.BUILD_REMOVED)
             refresh()
         end)
-        W.action(f,L.CLOSE,170,472,-420,function() f:Hide() end)
-        f:SetScript('OnHide',function() name:ClearFocus() end)
-        f:Hide()
+        widgetFactory.action(buildManagerWindow,translations.CLOSE,170,472,-420,
+            --- Execute the registered callback by hide.
+            function() buildManagerWindow:Hide() end)
+        buildManagerWindow:SetScript('OnHide',
+            --- Handle the window being hidden.
+            function() name:ClearFocus() end)
+        buildManagerWindow:Hide()
     end
     self.noteBuildsWindow.open()
     if self.LogFunction then self:LogFunction('CN.ShowNoteBuilds','RETURN',

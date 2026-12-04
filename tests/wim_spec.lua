@@ -13,20 +13,34 @@ local cn = {
         },
     },
 }
+--- Return the mock secret state for the test client.
+---@param value any Value supplied by the caller.
+---@return boolean matches Returns `type(value) == 'table' and value.isSecret == true`.
 function cn:IsSecret(value) return type(value) == 'table' and value.isSecret == true end
+--- Execute the registered callback.
+---@param name string Character or object name used by this operation.
+---@return nil|string result Returns `name:lower()` when available; otherwise nil.
 function cn:Normalize(name)
     if type(name) ~= 'string' or name:find('|', 1, true) or name == '' then return nil end
     return name:lower()
 end
+--- Execute the registered callback by normalize.
+---@param name string Character or object name used by this operation.
+---@return any entry Returns `entry` when available; otherwise nil.
+---@return string reason Status or failure reason for the operation.
 function cn:FindEntryForChatName(name)
     local key = self:Normalize(name)
     local entry = key and self.db.entries[key]
     if entry and not entry.deleted then return entry, 'exact' end
     return nil, 'missing'
 end
+--- Execute the registered callback; return `result`.
+---@param entry table|nil Character or talent entry being processed.
+---@param target string|nil Destination or display target, depending on the operation.
+---@return any result Returns `result`.
 function cn:TagsForEntry(entry, target)
     local result = {}
-    for _, id in ipairs(entry.tags or {}) do
+    for unusedIndex, id in ipairs(entry.tags or {}) do
         local tag = self.db.tags[id]
         if tag and (target ~= 'chat' or tag.showChat) then result[#result + 1] = tag end
     end
@@ -58,7 +72,10 @@ local secret = {isSecret = true}
 assert(cn.FormatWIMChatIcons(secret) == secret)
 
 local registered, count = nil, 0
-WIM = { RegisterStringModifier = function(modifier) registered = modifier; count = count + 1 end }
+WIM = { RegisterStringModifier =
+    --- Execute the registered callback.
+    ---@param modifier any Modifier supplied to this operation.
+    function(modifier) registered = modifier; count = count + 1 end }
 assert(cn:InitializeWIM() == true)
 assert(registered == cn.FormatWIMChatIcons and count == 1)
 assert(cn:InitializeWIM() == true and count == 1)
@@ -71,7 +88,11 @@ assert(registered(whisper) == whisper)
 cn.db.entries['alice-realm'].deleted = false
 
 local filter
-ChatFrame_AddMessageEventFilter = function(event, callback)
+ChatFrame_AddMessageEventFilter =
+    --- Execute the registered callback.
+    ---@param event string Event identifier.
+    ---@param callback function Action invoked by the surrounding operation.
+    function(event, callback)
     if event == 'CHAT_MSG_WHISPER' then filter = callback end
 end
 assert(loadfile('CharNotes/Visuals.lua'))('ElvUI_CharNotes', cn)
@@ -79,8 +100,8 @@ cn:InitializeChatTags()
 assert(type(filter) == 'function')
 -- WIM's own string modifier decorates the SENDER link. Its chat filter
 -- must not also prefix the message body (the v1.13.19 regression).
-local filtered, msg = filter({_isWIM = true}, 'CHAT_MSG_WHISPER', 'Hello', 'Alice-Realm')
-assert(filtered == false and msg == nil,
+local filtered, message = filter({_isWIM = true}, 'CHAT_MSG_WHISPER', 'Hello', 'Alice-Realm')
+assert(filtered == false and message == nil,
     'WIM must not decorate message text when the sender-link modifier is active')
 local formatted = '|Hplayer:Alice-Realm:345|hAlice|h: Hello'
 assert(cn.FormatWIMChatIcons(formatted) == icon .. ' ' .. formatted,
@@ -88,20 +109,24 @@ assert(cn.FormatWIMChatIcons(formatted) == icon .. ' ' .. formatted,
 
 -- If the chat event filter did not run, WIM's modifier still decorates the
 -- player hyperlink. Regular Blizzard chat must remain unchanged.
-filtered, msg = filter({}, 'CHAT_MSG_WHISPER', 'Hello', 'Alice-Realm')
-assert(filtered == false and msg == icon .. ' Hello', 'Blizzard chat icons must remain unchanged')
+filtered, message = filter({}, 'CHAT_MSG_WHISPER', 'Hello', 'Alice-Realm')
+assert(filtered == false and message == icon .. ' Hello', 'Blizzard chat icons must remain unchanged')
 
 -- Outgoing whispers should keep the icon for the conversation partner as
 -- supplied by the normal chat filter, even though WIM's default formatting
 -- renders the local player's name in its hyperlink.
-local ownNameLine = '|Hplayer:MyPlayer-Realm:346|hMyPlayer|h: ' .. msg
+local ownNameLine = '|Hplayer:MyPlayer-Realm:346|hMyPlayer|h: ' .. message
 assert(cn.FormatWIMChatIcons(ownNameLine) == ownNameLine,
     'WIM must preserve outgoing partner tags without inventing sender tags')
 
 -- Modern WoW Forever clients expose ChatFrameUtil as the chat filter API.
 -- WIM selects that API when it exists; our tag integration must do likewise.
 local modern, calls = {}, 0
-ChatFrameUtil = {AddMessageEventFilter = function(event, callback)
+ChatFrameUtil = {AddMessageEventFilter =
+    --- Execute the registered callback.
+    ---@param event string Event identifier.
+    ---@param callback function Action invoked by the surrounding operation.
+    function(event, callback)
     assert(type(event) == 'string' and type(callback) == 'function')
     modern[event] = callback
     calls = calls + 1
@@ -113,7 +138,7 @@ local chatTypes = {
     'CHAT_MSG_RAID_WARNING', 'CHAT_MSG_INSTANCE_CHAT', 'CHAT_MSG_INSTANCE_CHAT_LEADER',
     'CHAT_MSG_CHANNEL', 'CHAT_MSG_SAY', 'CHAT_MSG_YELL', 'CHAT_MSG_EMOTE', 'CHAT_MSG_TEXT_EMOTE',
 }
-for _, chatEvent in ipairs(chatTypes) do
+for unusedIndex, chatEvent in ipairs(chatTypes) do
     assert(type(modern[chatEvent]) == 'function', chatEvent .. ' must support tag icons')
     local ignore, prefixed = modern[chatEvent]({_isWIM = true}, chatEvent, 'Message', 'Alice-Realm')
     assert(ignore == false and prefixed == nil, chatEvent .. ' must not double the WIM name icon')
@@ -124,7 +149,9 @@ assert(calls == 16, 'Modern chat API filters must only be registered once')
 -- If the modern API is present when the addon loads, the legacy fallback
 -- should not also register the same event, which could cause doubled tags.
 local legacyCount = 0
-ChatFrame_AddMessageEventFilter = function() legacyCount = legacyCount + 1 end
+ChatFrame_AddMessageEventFilter =
+    --- Execute the registered callback.
+    function() legacyCount = legacyCount + 1 end
 local cn2 = {
     db = cn.db, Normalize = cn.Normalize, IsSecret = cn.IsSecret,
     FindEntryForChatName = cn.FindEntryForChatName,
@@ -144,8 +171,12 @@ assert(legacyCount == 16, 'Legacy registration must not duplicate callbacks')
 -- If the modern API exists but rejects a registration (transient partial
 -- initialization), the old API is a safe fallback instead of losing tags.
 local failedModern, oldFallback = 0, 0
-ChatFrameUtil = {AddMessageEventFilter = function() failedModern = failedModern + 1; error('API unavailable') end}
-ChatFrame_AddMessageEventFilter = function() oldFallback = oldFallback + 1 end
+ChatFrameUtil = {AddMessageEventFilter =
+    --- Execute the registered callback.
+    function() failedModern = failedModern + 1; error('API unavailable') end}
+ChatFrame_AddMessageEventFilter =
+    --- Execute the registered callback.
+    function() oldFallback = oldFallback + 1 end
 local cn3 = {db = cn.db, Normalize = cn.Normalize, IsSecret = cn.IsSecret,
     FindEntryForChatName = cn.FindEntryForChatName,
     FindEntryForChatName = cn.FindEntryForChatName,

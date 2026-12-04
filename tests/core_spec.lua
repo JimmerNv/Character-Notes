@@ -1,15 +1,35 @@
 -- Lightweight Lua 5.1 mock tests. They do not exercise the WoW Forever client.
+--- Create a mock client frame with the methods required by this test.
+---@return table result Result of the operation.
 local function frame()
-    return { RegisterEvent = function() end, SetScript = function() end }
+    return { RegisterEvent =
+        --- Provide an intentionally empty callback for the mocked client.
+        function() end, SetScript =
+        --- Provide an intentionally empty callback for the mocked client.
+        function() end }
 end
 
 CreateFrame = frame
 SlashCmdList = {}
-GetLocale = function() return "enUS" end
-GetNormalizedRealmName = function() return "Moon Guard" end
-time = function() return 100 end
-DEFAULT_CHAT_FRAME = { AddMessage = function() end }
-GetMacroIcons = function(icons) icons[#icons + 1] = 134400 end
+GetLocale =
+    --- Execute the registered callback; return `"enUS"`.
+    ---@return string text Returns `"enUS"`.
+    function() return "enUS" end
+GetNormalizedRealmName =
+    --- Execute the registered callback; return `"Moon Guard"`.
+    ---@return string text Returns `"Moon Guard"`.
+    function() return "Moon Guard" end
+time =
+    --- Execute the registered callback; return `100`.
+    ---@return number count Returns `100`.
+    function() return 100 end
+DEFAULT_CHAT_FRAME = { AddMessage =
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end }
+GetMacroIcons =
+    --- Execute the registered callback.
+    ---@param icons any Icons supplied to this operation.
+    function(icons) icons[#icons + 1] = 134400 end
 
 local cn = {}
 assert(loadfile("CharNotes/Strings.lua"))("ElvUI_CharNotes", cn)

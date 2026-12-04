@@ -3,8 +3,8 @@ local count = 0
 for line in io.lines('CharNotes/ElvUI_CharNotes.toc') do
   local file = line:match('^%s*(.-)%s*$'):gsub('\\', '/')
   if file:match('%.lua$') then
-    local chunk, err = loadfile('CharNotes/' .. file)
-    assert(chunk, file .. ': ' .. tostring(err))
+    local chunk, errorMessage = loadfile('CharNotes/' .. file)
+    assert(chunk, file .. ': ' .. tostring(errorMessage))
     count = count + 1
   end
 end

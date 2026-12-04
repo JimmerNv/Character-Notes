@@ -19,6 +19,13 @@ SEMVER_TAG = re.compile(r"v(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?
 
 
 def toc_version() -> str:
+    """Read and validate the release version from the runtime TOC manifest.
+
+    Returns:
+        str: Valid semantic version without the leading tag prefix.
+    Raises:
+        ValueError: The manifest is missing or has no valid version.
+    """
     if not TOC.is_file():
         raise ValueError(f"Missing addon manifest: {TOC.relative_to(ROOT)}")
     for line in TOC.read_text(encoding="utf-8-sig").splitlines():
@@ -32,6 +39,14 @@ def toc_version() -> str:
 
 
 def validate_tag(tag: Optional[str], version: str) -> None:
+    """Ensure an optional release tag matches the manifest version.
+
+    Args:
+        tag: Git tag with a leading v, or None for a local build.
+        version: Manifest semantic version.
+    Raises:
+        ValueError: The tag has an invalid format or does not match the manifest.
+    """
     if tag is None:
         return
     match = SEMVER_TAG.fullmatch(tag)
@@ -42,6 +57,13 @@ def validate_tag(tag: Optional[str], version: str) -> None:
 
 
 def runtime_files() -> List[Path]:
+    """Collect the deterministic runtime file list and validate TOC references.
+
+    Returns:
+        list[Path]: Runtime-relative source paths, sorted by POSIX path.
+    Raises:
+        ValueError: A runtime source is a symlink or a TOC path is invalid or missing.
+    """
     files: List[Path] = []
     for path in ADDON_DIR.rglob("*"):
         if not path.is_file():
@@ -70,12 +92,30 @@ def runtime_files() -> List[Path]:
 
 
 def verify_archive(archive: Path, expected_names: List[str]) -> None:
+    """Check archive integrity and its exact expected member list.
+
+    Args:
+        archive: Path to the generated ZIP file.
+        expected_names: Required ordered archive member names.
+    Raises:
+        ValueError: The archive is corrupt or its contents differ from expectations.
+    """
     with zipfile.ZipFile(archive) as package:
         if package.namelist() != expected_names or package.testzip() is not None:
             raise ValueError("Release ZIP failed the file list or integrity check")
 
 
 def build(output: Path, tag: Optional[str]) -> Path:
+    """Build a reproducible installable addon ZIP and SHA-256 checksum.
+
+    Args:
+        output: Destination ZIP path.
+        tag: Optional release tag to validate against the TOC.
+    Returns:
+        Path: Path to the resulting archive.
+    Side effects:
+        Creates the output directory and writes the archive and checksum.
+    """
     version = toc_version()
     validate_tag(tag, version)
     files = runtime_files()
@@ -94,6 +134,11 @@ def build(output: Path, tag: Optional[str]) -> Path:
 
 
 def main() -> int:
+    """Parse command-line options and execute the release packaging workflow.
+
+    Returns:
+        int: Process exit status, zero on a successful build.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Release tag to validate against ## Version")
     parser.add_argument("--output", type=Path, help="Destination ZIP path")

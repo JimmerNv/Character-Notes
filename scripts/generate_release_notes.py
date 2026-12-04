@@ -18,10 +18,26 @@ PATTERN = re.compile(r"^([a-z]+)(?:\(([^)]+)\))?(!)?:\s+(.+)$", re.I)
 
 
 def git(*args):
+    """Run a Git command and return its stripped standard output.
+
+    Args:
+        *args: Git command arguments, passed without shell expansion.
+    Returns:
+        str: Command output.
+    Raises:
+        subprocess.CalledProcessError: The Git command fails.
+    """
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
 def main():
+    """Validate the requested release tag and print its public Markdown changelog.
+
+    Reads commits since the preceding version tag, preserves their full bodies,
+    and includes only the configured public Conventional Commit types.
+    Raises:
+        ValueError: The Git log record structure is invalid.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--product", required=True)

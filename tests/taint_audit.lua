@@ -13,9 +13,12 @@ local sourceFiles = {
     'CharNotes/Titan.lua',
 }
 
+--- Read the source file for the static audit.
+---@param path any Path supplied to this operation.
+---@return any contents Returns `contents`.
 local function read(path)
-    local handle, err = io.open(path, 'rb')
-    assert(handle, path .. ': ' .. tostring(err))
+    local handle, errorMessage = io.open(path, 'rb')
+    assert(handle, path .. ': ' .. tostring(errorMessage))
     local contents = handle:read('*a')
     handle:close()
     return contents
@@ -23,12 +26,15 @@ end
 
 local sources = {}
 local combined = {}
-for _, path in ipairs(sourceFiles) do
+for unusedIndex, path in ipairs(sourceFiles) do
     sources[path] = read(path)
     combined[#combined + 1] = sources[path]
 end
 combined = table.concat(combined, '\n')
 
+--- Assert that the audited source does not contain the forbidden pattern.
+---@param pattern any Pattern supplied to this operation.
+---@param description string User-provided support description.
 local function assertNotFound(pattern, description)
     assert(not combined:find(pattern), description)
 end
@@ -43,7 +49,7 @@ local protectedFunctions = {
     'ToggleGameMenu', 'UseContainerItem', 'SplitContainerItem',
     'PickupContainerItem', 'BuyGuildBankTab',
 }
-for _, name in ipairs(protectedFunctions) do
+for unusedIndex, name in ipairs(protectedFunctions) do
     assertNotFound('function%s+' .. name .. '%s*%(', 'replaces protected function ' .. name)
     assertNotFound(name .. '%s*=%s*function', 'assigns protected function ' .. name)
     assertNotFound('_G%.' .. name .. '%s*=', 'assigns protected global ' .. name)
@@ -52,7 +58,7 @@ end
 local protectedCalls = {
     'UseContainerItem', 'SplitContainerItem', 'PickupContainerItem', 'BuyGuildBankTab',
 }
-for _, name in ipairs(protectedCalls) do
+for unusedIndex, name in ipairs(protectedCalls) do
     assertNotFound('[^%w_]' .. name .. '%s*%(', 'calls unrelated protected action ' .. name)
 end
 
@@ -70,7 +76,7 @@ assert(ui:find("CreateFrame%('Frame', nil, UIParent%)"), 'addon-owned confirmati
 assert(ui:find('pendingGuildShareName%s*=%s*nil'), 'confirmation state is not cleared')
 assert(ui:find("EventRegistry:RegisterCallback%('GameMenuFrame%.Shown'"),
     'addon dialogs are not closed when the game menu opens')
-assert(sync:find('self:ShowGuildSharePrompt%(e%.name%)'), 'guild sharing does not request confirmation')
+assert(sync:find('self:ShowGuildSharePrompt%(characterEntry%.name%)'), 'guild sharing does not request confirmation')
 
 local askStart = assert(sync:find('function CN:AskShareGuild'))
 local askEnd = assert(sync:find('\nend', askStart))

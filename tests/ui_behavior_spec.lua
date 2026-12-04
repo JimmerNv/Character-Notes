@@ -1,18 +1,39 @@
 -- Mock behavior tests for Character Notes Alerts.
 -- This is not an in-game WoW Forever integration test.
 
+--- Provide a no-op test double for an optional client operation.
 local function noop() end
 
+--- Create a mock texture or font region for this test.
+---@return boolean matches True when the documented condition or operation succeeds; otherwise false.
 local function region()
     return setmetatable({text = ''}, {
-        __index = function(_, key)
-            if key == 'GetText' then return function(self) return self.text end end
-            if key == 'SetText' then return function(self, value) self.text = value end end
+        __index =
+            --- Execute the registered callback.
+            ---@param unusedArgument any Callback argument intentionally not used.
+            ---@param key string Identifier used to select the corresponding record or option.
+            ---@return any result Result of the operation.
+            function(unusedArgument, key)
+            if key == 'GetText' then return
+                --- Execute the registered callback; return `self.text`.
+                ---@param self table Object whose state this operation uses.
+                ---@return any result Returns `self.text`.
+                function(self) return self.text end end
+            if key == 'SetText' then return
+                --- Execute the registered callback.
+                ---@param self table Object whose state this operation uses.
+                ---@param value any Value supplied by the caller.
+                function(self, value) self.text = value end end
             return noop
         end,
     })
 end
 
+--- Create a mock client frame with the methods required by this test.
+---@param kind string Operation or record type identifier.
+---@param name string Character or object name used by this operation.
+---@param parent table Parent UI object for the created region.
+---@return any value Returns `value`.
 local function frame(kind, name, parent)
     local value = {
         kind = kind,
@@ -23,22 +44,49 @@ local function frame(kind, name, parent)
         shown = true,
         text = '',
     }
+    --- Emulate register event on the test UI object and retain the state needed by the test.
     function value:RegisterEvent() end
+    --- Emulate set script on the test UI object and retain the state needed by the test.
+    ---@param event string Event identifier.
+    ---@param callback function Action invoked by the surrounding operation.
     function value:SetScript(event, callback) self.scripts[event] = callback end
+    --- Emulate hook script on the test UI object and retain the state needed by the test.
+    ---@param event string Event identifier.
+    ---@param callback function Action invoked by the surrounding operation.
     function value:HookScript(event, callback) self.scripts[event] = callback end
+    --- Execute the registered callback; return `region()`.
+    ---@return any result Returns `region()`.
     function value:CreateTexture() return region() end
+    --- Execute the registered callback; return `region()`.
+    ---@return any result Returns `region()`.
     function value:CreateFontString() return region() end
+    --- Emulate set font string on the test UI object and retain the state needed by the test.
+    ---@param fontString any Font string supplied to this operation.
     function value:SetFontString(fontString) self.fontString = fontString end
+    --- Emulate set text on the test UI object and retain the state needed by the test.
+    ---@param text any Text supplied to this operation.
     function value:SetText(text) self.text = text end
+    --- Return the mock text state for the test client.
+    ---@return any result Returns `self.text`.
     function value:GetText() return self.text end
+    --- Emulate show on the test UI object and retain the state needed by the test.
     function value:Show() self.shown = true end
+    --- Emulate hide on the test UI object and retain the state needed by the test.
     function value:Hide() self.shown = false end
+    --- Return the mock shown state for the test client.
+    ---@return any result Returns `self.shown`.
     function value:IsShown() return self.shown end
+    --- Emulate raise on the test UI object and retain the state needed by the test.
     function value:Raise() end
+    --- Emulate set size on the test UI object and retain the state needed by the test.
     function value:SetSize() end
+    --- Emulate set point on the test UI object and retain the state needed by the test.
     function value:SetPoint() end
+    --- Emulate set frame strata on the test UI object and retain the state needed by the test.
     function value:SetFrameStrata() end
+    --- Emulate enable mouse on the test UI object and retain the state needed by the test.
     function value:EnableMouse() end
+    --- Emulate register for drag on the test UI object and retain the state needed by the test.
     function value:RegisterForDrag() end
     if parent and parent.children then parent.children[#parent.children + 1] = value end
     return value
@@ -47,23 +95,54 @@ end
 CreateFrame = frame
 UIParent = frame('Frame', 'UIParent')
 SlashCmdList = {}
-GetLocale = function() return 'enUS' end
-GetNormalizedRealmName = function() return 'Moon Guard' end
-time = function() return 1000 end
-DEFAULT_CHAT_FRAME = {AddMessage = function() end}
+GetLocale =
+    --- Execute the registered callback; return `'enUS'`.
+    ---@return string text Returns `'enUS'`.
+    function() return 'enUS' end
+GetNormalizedRealmName =
+    --- Execute the registered callback; return `'Moon Guard'`.
+    ---@return string text Returns `'Moon Guard'`.
+    function() return 'Moon Guard' end
+time =
+    --- Execute the registered callback; return `1000`.
+    ---@return number count Returns `1000`.
+    function() return 1000 end
+DEFAULT_CHAT_FRAME = {AddMessage =
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end}
 STANDARD_TEXT_FONT = 'Fonts\\FRIZQT__.TTF'
 ChatFontNormal = {}
-IsInGuild = function() return true end
-UnitExists = function() return true end
-UnitIsPlayer = function() return true end
-UnitFullName = function() return 'Alice', 'Moon Guard' end
+IsInGuild =
+    --- Execute the registered callback; return `true`.
+    ---@return boolean true Returns `true`.
+    function() return true end
+UnitExists =
+    --- Execute the registered callback; return `true`.
+    ---@return boolean true Returns `true`.
+    function() return true end
+UnitIsPlayer =
+    --- Execute the registered callback; return `true`.
+    ---@return boolean true Returns `true`.
+    function() return true end
+UnitFullName =
+    --- Execute the registered callback.
+    ---@return string text Returns `'Alice'`.
+    ---@return string reason Returns `'Moon Guard'`.
+    function() return 'Alice', 'Moon Guard' end
 UnitName = UnitFullName
-issecretvalue = function() return false end
+issecretvalue =
+    --- Execute the registered callback; return `false`.
+    ---@return boolean false Returns `false`.
+    function() return false end
 C_FriendList = {}
 
 local timers = {}
 C_Timer = {
-    After = function(_, callback) timers[#timers + 1] = callback end,
+    After =
+        --- Execute the registered callback.
+        ---@param unusedArgument any Callback argument intentionally not used.
+        ---@param callback function Action invoked by the surrounding operation.
+        function(unusedArgument, callback) timers[#timers + 1] = callback end,
 }
 
 local cn = {}
@@ -74,7 +153,10 @@ assert(loadfile('CharNotes/Sync.lua'))('CharNotes', cn)
 assert(loadfile('CharNotes/UI.lua'))('CharNotes', cn)
 assert(loadfile('CharNotes/Menu.lua'))('CharNotes', cn)
 assert(loadfile('CharNotes/Visuals.lua'))('CharNotes', cn)
-cn.GetElvUI = function() return nil end
+cn.GetElvUI =
+    --- Execute the registered callback; return `nil`.
+    ---@return nil result Result of the operation or nil when unavailable.
+    function() return nil end
 
 local preserved = {
     name = 'Existing-MoonGuard', note = 'Keep me', punk = false,
@@ -94,14 +176,18 @@ assert(cn:Store('Alice', 'Reliable tank', false, {}))
 
 -- The standalone confirmation must not share on cancellation.
 local shares = {}
-cn.ShareGuild = function(self, name)
+cn.ShareGuild =
+    --- Execute the registered callback.
+    ---@param self table Object whose state this operation uses.
+    ---@param name string Character or object name used by this operation.
+    function(self, name)
     assert(self.pendingGuildShareName == nil, 'confirmation state was not cleared before sharing')
     shares[#shares + 1] = name
 end
 cn:ShowGuildSharePrompt('Alice-MoonGuard')
 local prompt = assert(cn.guildShareConfirm)
 local shareButton, cancelButton
-for _, child in ipairs(prompt.children) do
+for unusedIndex, child in ipairs(prompt.children) do
     if child.text == cn.L.SHARE then shareButton = child end
     if child.text == cn.L.CANCEL then cancelButton = child end
 end
@@ -117,8 +203,14 @@ assert(cn.pendingGuildShareName == nil, 'accept left pending confirmation state'
 
 -- AskShareGuild must open the prompt instead of sending directly.
 local prompted
-cn.ShowGuildSharePrompt = function(_, name) prompted = name end
-cn.ShareGuild = function() error('AskShareGuild bypassed confirmation') end
+cn.ShowGuildSharePrompt =
+    --- Execute the registered callback.
+    ---@param unusedArgument any Callback argument intentionally not used.
+    ---@param name string Character or object name used by this operation.
+    function(unusedArgument, name) prompted = name end
+cn.ShareGuild =
+    --- Execute the registered callback.
+    function() error('AskShareGuild bypassed confirmation') end
 cn:AskShareGuild('Alice')
 assert(prompted == 'Alice-MoonGuard')
 
@@ -135,7 +227,11 @@ assert(not cn.alert.shown, 'alert timer did not close the warning')
 -- Sound configuration remains functional.
 local played
 SOUNDKIT = {RAID_WARNING = 42}
-PlaySound = function(id, channel) played = {id, channel} end
+PlaySound =
+    --- Execute the registered callback.
+    ---@param id any Identifier for the selected record, tag, node or build.
+    ---@param channel string Addon-message or chat channel identifier.
+    function(id, channel) played = {id, channel} end
 cn.db.config.sound = true
 cn.db.config.soundChoice = 'RAID_WARNING'
 cn:PlayAlertSound(true)
@@ -144,20 +240,35 @@ assert(played and played[1] == 42 and played[2] == 'Master')
 -- Context menu registration is additive and callbacks still work.
 local builders = {}
 Menu = {
-    ModifyMenu = function(tag, builder)
+    ModifyMenu =
+        --- Execute the registered callback.
+        ---@param tag any Tag supplied to this operation.
+        ---@param builder any Builder supplied to this operation.
+        ---@return table result Result of the operation.
+        function(tag, builder)
         builders[tag] = builder
-        return {Unregister = function() builders[tag] = nil end}
+        return {Unregister =
+            --- Execute the registered callback.
+            function() builders[tag] = nil end}
     end,
 }
 cn.db.config.contextMenus = true
 assert(cn:RegisterMenus())
 local root = {buttons = {}}
+--- Execute the registered callback.
 function root:CreateDivider() self.divider = true end
+--- Execute the registered callback.
+---@param text any Text supplied to this operation.
+---@param callback function Action invoked by the surrounding operation.
 function root:CreateButton(text, callback)
     self.buttons[#self.buttons + 1] = {text = text, callback = callback}
 end
 local opened
-cn.OpenEditor = function(_, name) opened = name end
+cn.OpenEditor =
+    --- Execute the registered callback.
+    ---@param unusedArgument any Callback argument intentionally not used.
+    ---@param name string Character or object name used by this operation.
+    function(unusedArgument, name) opened = name end
 assert(builders.MENU_UNIT_TARGET)
 builders.MENU_UNIT_TARGET(nil, root, {unit = 'target'})
 assert(root.divider and #root.buttons == 3)
@@ -166,7 +277,10 @@ assert(opened == 'Alice-MoonGuard')
 
 -- Tooltip notes and tags remain additive.
 local tooltip = {lines = {}, shown = false}
+--- Execute the registered callback.
+---@param text any Text supplied to this operation.
 function tooltip:AddLine(text) self.lines[#self.lines + 1] = text end
+--- Emulate show on the test UI object and retain the state needed by the test.
 function tooltip:Show() self.shown = true end
 cn.db.config.tooltip = true
 cn:TooltipUnit(tooltip, 'target')

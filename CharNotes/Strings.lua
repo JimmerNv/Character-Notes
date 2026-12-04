@@ -1,4 +1,4 @@
-local _, CN = ...
+local addonName, CN = ...
 
 -- All player-facing CharNotes text. Locale modules add their translations
 -- through CN:RegisterLocale; missing entries always fall back to English.
@@ -366,12 +366,18 @@ local clientLocaleAliases = {
     esES = 'esES', esMX = 'esES', itIT = 'itIT', ptBR = 'ptBR', ruRU = 'ruRU', koKR = 'koKR',
 }
 
+--- Resolve the requested language or client locale to a supported translation table key.
+---@param language string Requested language selection.
+---@return string locale Supported locale key chosen from the language setting or client locale.
 function CN:ResolveLocale(language)
     if languageLocales[language] then return languageLocales[language] end
     local clientLocale = GetLocale and GetLocale() or 'enUS'
     return clientLocaleAliases[clientLocale] or 'enUS'
 end
 
+--- Register the supplied locale's translation overrides.
+---@param locale string Locale identifier.
+---@param translations table Localized string overrides.
 function CN:RegisterLocale(locale, translations)
     if type(locale) ~= 'string' or type(translations) ~= 'table' then return end
     for key, value in pairs(translations) do
@@ -382,6 +388,8 @@ function CN:RegisterLocale(locale, translations)
     end
 end
 
+--- Load the base and selected locale strings into the active translation table.
+---@param language string Requested language selection.
 function CN:LoadLocale(language)
     self.locale = self:ResolveLocale(language)
     -- Keep the table shared by the UI, menu and integration modules.

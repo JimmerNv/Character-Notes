@@ -1,17 +1,46 @@
 -- General note transfer, explicit acceptance, and transport guards.
-CreateFrame = function() return {RegisterEvent=function() end, SetScript=function() end} end
+CreateFrame =
+    --- Execute the registered callback.
+    ---@return table result Result of the operation.
+    function() return {RegisterEvent=
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end, SetScript=
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end} end
 SlashCmdList = {}
-GetLocale = function() return 'enUS' end
-GetNormalizedRealmName = function() return 'MoonGuard' end
-time = function() return 1000 end
-DEFAULT_CHAT_FRAME = {AddMessage=function() end}
-IsInGuild = function() return true end
-IsInGroup = function() return true end
-IsInRaid = function() return false end
+GetLocale =
+    --- Execute the registered callback; return `'enUS'`.
+    ---@return string text Returns `'enUS'`.
+    function() return 'enUS' end
+GetNormalizedRealmName =
+    --- Execute the registered callback; return `'MoonGuard'`.
+    ---@return string text Returns `'MoonGuard'`.
+    function() return 'MoonGuard' end
+time =
+    --- Execute the registered callback; return `1000`.
+    ---@return number count Returns `1000`.
+    function() return 1000 end
+DEFAULT_CHAT_FRAME = {AddMessage=
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end}
+IsInGuild =
+    --- Execute the registered callback; return `true`.
+    ---@return boolean true Returns `true`.
+    function() return true end
+IsInGroup =
+    --- Execute the registered callback; return `true`.
+    ---@return boolean true Returns `true`.
+    function() return true end
+IsInRaid =
+    --- Execute the registered callback; return `false`.
+    ---@return boolean false Returns `false`.
+    function() return false end
 
+--- Construct an isolated mock addon client for the synchronization test.
+---@return any cn Returns `cn`.
 local function newClient()
     local cn = {widgets={}}
-    for _, name in ipairs({'Strings','Core','Tags','TalentModel','Notebook','Sync'}) do
+    for unusedIndex, name in ipairs({'Strings','Core','Tags','TalentModel','Notebook','Sync'}) do
         assert(loadfile('CharNotes/'..name..'.lua'))('ElvUI_CharNotes',cn)
     end
     ElvUICharNotesDB = {}
@@ -23,12 +52,15 @@ local source, target = newClient(), newClient()
 local id = assert(source:SaveGeneralNote(nil,'Build for raid',
     'A|B\nLine 2\t'..string.rep('z',370),
     {class='WARRIOR',ranks={[101]=3,[102]=2},choices={[102]=777}}))
+--- Deliver queued test messages to the receiving mock client.
+---@param channel string Addon-message or chat channel identifier.
+---@param recipient any Recipient supplied to this operation.
 local function deliver(channel, recipient)
     source.pendingOut = {}
-    local ok, count = source:ShareGeneralNote(id,channel,recipient)
-    assert(ok and count > 1 and #source.pendingOut == count)
+    local success, count = source:ShareGeneralNote(id,channel,recipient)
+    assert(success and count > 1 and #source.pendingOut == count)
     assert(source.pendingOut[1].msg:sub(1,2)=='N|','default single build retains legacy wire format')
-    for _, packet in ipairs(source.pendingOut) do
+    for unusedIndex, packet in ipairs(source.pendingOut) do
         assert(packet.channel == channel)
         assert(packet.target == (channel=='WHISPER' and 'Bob-MoonGuard' or nil))
         target:ReceivePacket(packet.msg,channel,'Alice-MoonGuard')
@@ -43,7 +75,10 @@ end
 deliver('PARTY')
 assert(next(target.db.generalNotes)==nil,'receiving must not import automatically')
 assert(target:RejectGeneralInbox(1) and #target.db.generalInbox==0)
-IsInRaid=function() return true end
+IsInRaid=
+    --- Execute the registered callback; return `true`.
+    ---@return boolean true Returns `true`.
+    function() return true end
 deliver('RAID')
 assert(not source:ShareGeneralNote(id,'PARTY'),'raid must use raid channel')
 assert(target:AcceptGeneralInbox(1))
@@ -83,11 +118,11 @@ assert(saved.title=='Three roles' and saved.activeBuild==3 and
     saved.builds[2].build.choices[102]==777 and saved.builds[3].build.ranks[103]==1,
     'accepting a guide saves every build and keeps older notes untouched')
 local ten={}
-for n=1,10 do ten[n]={name='Phase '..n,build={class='WARRIOR',ranks={[100+n]=n},choices={}}} end
+for buildIndex=1,10 do ten[buildIndex]={name='Phase '..buildIndex,build={class='WARRIOR',ranks={[100+buildIndex]=buildIndex},choices={}}} end
 local tenID=assert(source:SaveGeneralNote(nil,'Ten stages','A complete guide',ten,10))
 source.pendingOut={}
 assert(source:ShareGeneralNote(tenID,'GUILD'))
-for _,packet in ipairs(source.pendingOut) do target:ReceivePacket(packet.msg,'GUILD','Alice-MoonGuard') end
+for unusedIndex,packet in ipairs(source.pendingOut) do target:ReceivePacket(packet.msg,'GUILD','Alice-MoonGuard') end
 assert(target.db.generalInbox[1].note.builds[10].name=='Phase 10')
 assert(target:AcceptGeneralInbox(1))
 assert(#target.db.generalNotes[5].builds==10 and target.db.generalNotes[5].activeBuild==10)

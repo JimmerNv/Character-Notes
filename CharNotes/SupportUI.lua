@@ -1,48 +1,76 @@
-local _, CN = ...
-local L = CN.L
+local addonName, CN = ...
+local translations = CN.L
 
 -- Central repository setting. The game never makes an HTTP/API request.
 CN.SUPPORT_REPOSITORY = 'https://github.com/JimmerNv/Character-Notes'
 local templates = {bug='bug_report.yml', feature='feature_request.yml', feedback='feedback.yml'}
 local fields = {bug='summary', feature='feature', feedback='topic'}
 local prefixes = {bug='[Bug] ', feature='[Feature] ', feedback='[Feedback] '}
-local function encode(s)
-    return (tostring(s or ''):gsub('\n', '\r\n'):gsub('([^%w%-_%.~])', function(c)
-        return string.format('%%%02X', string.byte(c))
+--- Percent-encode a text value for a GitHub issue-form URL, normalizing line breaks.
+---@param textValue string Text value to encode or decode.
+---@return string escapedText Percent-encoded input suitable for a GitHub form URL.
+local function encode(textValue)
+    return (tostring(textValue or ''):gsub('\n', '\r\n'):gsub('([^%w%-_%.~])',
+        --- Transform the matched portion of the input text; return `string.format('%%%02X', string.byte(character))`.
+        ---@param character string Readable character identity.
+        ---@return string text Returns `string.format('%%%02X', string.byte(character))`.
+        function(character)
+        return string.format('%%%02X', string.byte(character))
     end))
 end
-local function text(frame, label, x, y)
-    local f = frame:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-    f:SetPoint('TOPLEFT', frame, 'TOPLEFT', x, y)
-    f:SetText(label)
-    return f
+--- Create and position an overlay text region for a support-window label.
+---@param frame table UI frame passed to this function.
+---@param label string Display label or text associated with the control.
+---@param horizontalOffset number Horizontal anchor offset in UI units.
+---@param verticalOffset number Vertical anchor offset in UI units.
+---@return table fontString Created overlay font region.
+local function text(frame, label, horizontalOffset, verticalOffset)
+    local fontString = frame:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    fontString:SetPoint('TOPLEFT', frame, 'TOPLEFT', horizontalOffset, verticalOffset)
+    fontString:SetText(label)
+    return fontString
 end
-local function action(frame, title, x, y, width, handler)
-    local b = CreateFrame('Button', nil, frame, 'UIPanelButtonTemplate')
-    b:SetSize(width, 25)
-    b:SetPoint('TOPLEFT', x, y)
-    b:SetText(title)
-    b:SetScript('OnClick', function()
+--- Create a support action button, record the click diagnostic and invoke the supplied handler.
+---@param frame table UI frame passed to this function.
+---@param title string Display title or support issue summary.
+---@param horizontalOffset number Horizontal anchor offset in UI units.
+---@param verticalOffset number Vertical anchor offset in UI units.
+---@param width number Requested width in UI units.
+---@param handler function Handler invoked when the action is triggered.
+---@return table button Created support action button.
+local function action(frame, title, horizontalOffset, verticalOffset, width, handler)
+    local actionButton = CreateFrame('Button', nil, frame, 'UIPanelButtonTemplate')
+    actionButton:SetSize(width, 25)
+    actionButton:SetPoint('TOPLEFT', horizontalOffset, verticalOffset)
+    actionButton:SetText(title)
+    actionButton:SetScript('OnClick',
+        --- Respond to a click.
+        function()
         if CN.LogEvent then CN:LogEvent('UI_BUTTON_CLICKED', 'support-button') end
         handler()
     end)
-    return b
+    return actionButton
 end
 -- Section backgrounds are textures on the support window itself, not child
 -- frames. A child frame renders above its parent's font strings even when its
 -- texture is BACKGROUND: that hid every field label in v1.13.10.
 -- Keeping backgrounds on the same frame guarantees OVERLAY labels stay visible.
+--- Draw a section background and accent on the parent frame so overlay labels remain visible.
+---@param parent table Parent UI object for the created region.
+---@param top number Vertical offset from the parent top edge.
+---@param height number Requested height in UI units.
+---@param purpose string Field role used to select its visual treatment.
 local function section(parent, top, height, purpose)
-    local bg = parent:CreateTexture(nil, 'BACKGROUND')
-    bg:SetPoint('TOPLEFT', parent, 'TOPLEFT', 12, top)
-    bg:SetSize(756, height)
-    bg:SetTexture('Interface\\Buttons\\WHITE8X8')
+    local background = parent:CreateTexture(nil, 'BACKGROUND')
+    background:SetPoint('TOPLEFT', parent, 'TOPLEFT', 12, top)
+    background:SetSize(756, height)
+    background:SetTexture('Interface\\Buttons\\WHITE8X8')
     if purpose == 'report' then
-        bg:SetVertexColor(.09, .115, .16, 1)
+        background:SetVertexColor(.09, .115, .16, 1)
     elseif purpose == 'link' then
-        bg:SetVertexColor(.075, .12, .15, 1)
+        background:SetVertexColor(.075, .12, .15, 1)
     else
-        bg:SetVertexColor(.105, .12, .15, 1)
+        background:SetVertexColor(.105, .12, .15, 1)
     end
     local marker = parent:CreateTexture(nil, 'BORDER')
     marker:SetTexture('Interface\\Buttons\\WHITE8X8')
@@ -57,13 +85,22 @@ local function section(parent, top, height, purpose)
     end
 end
 
+--- Create the support input container and edit box with the requested multiline and read-only behavior. Keep the text selectable and scroll long content.
+---@param parent table Parent UI object for the created region.
+---@param width number Requested width in UI units.
+---@param height number Requested height in UI units.
+---@param multiline boolean Whether multiple lines of text are allowed.
+---@param readonly boolean Whether user changes to the field are rejected.
+---@param purpose string Field role used to select its visual treatment.
+---@return table container Outer input frame.
+---@return table editBox Native edit box within the container.
 local function input(parent, width, height, multiline, readonly, purpose)
     local outer = CreateFrame('Frame', nil, parent)
     outer:SetSize(width, height)
-    local bg = outer:CreateTexture(nil, 'BACKGROUND')
-    bg:SetAllPoints()
-    bg:SetTexture('Interface\\Buttons\\WHITE8X8')
-    bg:SetVertexColor(.035, .045, .065, 1)
+    local background = outer:CreateTexture(nil, 'BACKGROUND')
+    background:SetAllPoints()
+    background:SetTexture('Interface\\Buttons\\WHITE8X8')
+    background:SetVertexColor(.035, .045, .065, 1)
     -- Thin borders keep dark editable fields visibly separate from previews.
     local sides = {
         {'TOPLEFT', 'TOPRIGHT'}, {'BOTTOMLEFT', 'BOTTOMRIGHT'},
@@ -106,17 +143,32 @@ local function input(parent, width, height, multiline, readonly, purpose)
     edit:SetMultiLine(multiline)
     -- WoW EditBoxes may otherwise truncate long prefilled GitHub URLs.
     edit:SetMaxLetters(0)
-    edit:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
-    if not multiline then edit:SetScript('OnEnterPressed', function(self) self:ClearFocus() end) end
-    if readonly then edit:SetScript('OnTextChanged', function(self, userInput)
+    edit:SetScript('OnEscapePressed',
+        --- Handle Escape in the edit box by clear focus.
+        ---@param self table Object whose state this operation uses.
+        function(self) self:ClearFocus() end)
+    if not multiline then edit:SetScript('OnEnterPressed',
+        --- Handle Enter in the edit box by clear focus.
+        ---@param self table Object whose state this operation uses.
+        function(self) self:ClearFocus() end) end
+    if readonly then edit:SetScript('OnTextChanged',
+        --- React to an edit-box text change by set text.
+        ---@param self table Object whose state this operation uses.
+        ---@param userInput boolean Whether a text-change event originated from user input.
+        function(self, userInput)
         if userInput and self._fixed then self:SetText(self._fixed) end
     end) end
     if multiline then
-        edit:SetScript('OnCursorChanged', function()
+        edit:SetScript('OnCursorChanged',
+            --- React to cursor movement.
+            function()
             if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
         end)
         scroll:SetScrollChild(edit)
-        edit:HookScript('OnTextChanged', function(self)
+        edit:HookScript('OnTextChanged',
+            --- React to an edit-box text change by get text, set height.
+            ---@param self table Object whose state this operation uses.
+            function(self)
             -- Grow the scroll child for long stacktraces / diagnostic reports.
             local value = self:GetText() or ''
             local lines = 0
@@ -131,6 +183,10 @@ end
 -- Use an isolated copy dialog instead of selecting text inside the support
 -- window. The original edit box can lose focus when other UI handlers run.
 -- Keep the copy edit box focused and selected until the dialog is closed.
+--- Open the isolated copy dialog with the supplied report or link text and maintain selection until the dialog is dismissed.
+---@param value string Text to display and copy.
+---@param caption string Button or dialog caption.
+---@param isReport boolean Whether the copy dialog contains a technical report.
 function CN:ShowSupportCopy(value, caption, isReport)
     if not self.supportCopyWindow then
         local popup = CreateFrame('Frame', 'ElvUICharNotesSupportCopy', UIParent)
@@ -146,10 +202,10 @@ function CN:ShowSupportCopy(value, caption, isReport)
         popup:Hide()
         self.supportCopyWindow = popup
 
-        local bg = popup:CreateTexture(nil, 'BACKGROUND')
-        bg:SetAllPoints()
-        bg:SetTexture('Interface\\Buttons\\WHITE8X8')
-        bg:SetVertexColor(.055, .07, .09, .99)
+        local background = popup:CreateTexture(nil, 'BACKGROUND')
+        background:SetAllPoints()
+        background:SetTexture('Interface\\Buttons\\WHITE8X8')
+        background:SetVertexColor(.055, .07, .09, .99)
         local heading = text(popup, '', 18, -16)
         local linkField, linkEdit = input(popup, 700, 34, false, true)
         linkField:SetPoint('TOPLEFT', 18, -58)
@@ -157,15 +213,19 @@ function CN:ShowSupportCopy(value, caption, isReport)
         reportField:SetPoint('TOPLEFT', 18, -58)
         local instructions = popup:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
         instructions:SetPoint('BOTTOMLEFT', popup, 'BOTTOMLEFT', 18, 50)
-        instructions:SetText(L.SUPPORT_COPY_HINT)
+        instructions:SetText(translations.SUPPORT_COPY_HINT)
         local closeX = CreateFrame('Button', nil, popup, 'UIPanelCloseButton')
         closeX:SetPoint('TOPRIGHT', popup, 'TOPRIGHT', -4, -4)
-        closeX:SetScript('OnClick', function() popup:Hide() end)
+        closeX:SetScript('OnClick',
+            --- Respond to a click.
+            function() popup:Hide() end)
         local close = CreateFrame('Button', nil, popup, 'UIPanelButtonTemplate')
         close:SetSize(130, 25)
         close:SetPoint('BOTTOMRIGHT', popup, 'BOTTOMRIGHT', -18, 14)
-        close:SetText(L.SUPPORT_CLOSE)
-        close:SetScript('OnClick', function() popup:Hide() end)
+        close:SetText(translations.SUPPORT_CLOSE)
+        close:SetScript('OnClick',
+            --- Respond to a click.
+            function() popup:Hide() end)
 
         -- WoW Forever sometimes clears EditBox selection after a mouse click.
         -- Unlike a one-frame HighlightText, this maintains the selection
@@ -173,7 +233,10 @@ function CN:ShowSupportCopy(value, caption, isReport)
         -- dialog closes. No OS clipboard/API access or keyboard interception.
         local keeper = CreateFrame('Frame', nil, popup)
         keeper:Hide()
-        keeper:SetScript('OnUpdate', function(self)
+        keeper:SetScript('OnUpdate',
+            --- Process the frame update by hide.
+            ---@param self table Object whose state this operation uses.
+            function(self)
             local target = popup.activeCopyEdit
             if not target or not popup:IsShown() then self:Hide(); return end
             if not target:HasFocus() then target:SetFocus() end
@@ -183,10 +246,14 @@ function CN:ShowSupportCopy(value, caption, isReport)
         popup.linkField, popup.linkEdit = linkField, linkEdit
         popup.reportField, popup.reportEdit = reportField, reportEdit
         popup.heading = heading
+        --- Dismiss the copy dialog through its existing focus and close behavior.
+        ---@param self table Object whose state this operation uses.
         local function escape(self) popup:Hide() end
         linkEdit:SetScript('OnEscapePressed', escape)
         reportEdit:SetScript('OnEscapePressed', escape)
-        popup:SetScript('OnHide', function()
+        popup:SetScript('OnHide',
+            --- Handle the window being hidden.
+            function()
             keeper:Hide()
             local target = popup.activeCopyEdit
             popup.activeCopyEdit = nil
@@ -206,7 +273,7 @@ function CN:ShowSupportCopy(value, caption, isReport)
         popup.linkField:Show()
         target = popup.linkEdit
     end
-    popup.heading:SetText(caption or L.SUPPORT_COPY_HINT)
+    popup.heading:SetText(caption or translations.SUPPORT_COPY_HINT)
     -- Store a private snapshot; do not modify the editable support report.
     target._fixed = tostring(value or '')
     target:SetText(target._fixed)
@@ -217,10 +284,18 @@ function CN:ShowSupportCopy(value, caption, isReport)
     target:HighlightText(0, #(target:GetText() or ''))
     popup.copyKeeper:Show()
 end
-local function timestamp(t)
-    if type(date) == 'function' then return date('%Y-%m-%d %H:%M:%S', t) end
-    return tostring(t or '')
+--- Format a support-log timestamp, falling back to a safe text representation.
+---@param timestampValue number Timestamp to format.
+---@return string formattedTimestamp Display timestamp or fallback text.
+local function timestamp(timestampValue)
+    if type(date) == 'function' then return date('%Y-%m-%d %H:%M:%S', timestampValue) end
+    return tostring(timestampValue or '')
 end
+--- Build a prefilled GitHub issue-form URL for the selected support request type. No network request is made by the addon.
+---@param kind string Support request category: bug, feature or feedback.
+---@param title string Display title or support issue summary.
+---@param description string User-provided support description.
+---@return string url Prefilled GitHub issue-form URL for the selected request.
 function CN:GetSupportLink(kind, title, description)
     kind = templates[kind] and kind or 'bug'
     local url = self.SUPPORT_REPOSITORY .. '/issues/new?template=' .. templates[kind]
@@ -240,6 +315,12 @@ function CN:GetSupportLink(kind, title, description)
     end
     return url
 end
+--- Assemble the user-provided support description and permitted technical context for copying into an issue.
+---@param kind string Support request category: bug, feature or feedback.
+---@param title string Display title or support issue summary.
+---@param description string User-provided support description.
+---@param errorIndex number|nil Optional index of the selected diagnostic error.
+---@return string report Plain-text support report for copying.
 function CN:BuildSupportReport(kind, title, description, errorIndex)
     local parts = {
         'Title: ' .. tostring(title or ''),
@@ -250,18 +331,18 @@ function CN:BuildSupportReport(kind, title, description, errorIndex)
         'Support ID: ' .. tostring(self.db and self.db.supportId or ''),
     }
     if type(GetBuildInfo) == 'function' then
-        local ok, version, build = pcall(GetBuildInfo)
-        if ok and not self:IsSecret(version) and not self:IsSecret(build) then
+        local success, version, build = pcall(GetBuildInfo)
+        if success and not self:IsSecret(version) and not self:IsSecret(build) then
             parts[#parts+1] = 'WoW version/build: ' .. tostring(version) .. ' / ' .. tostring(build)
         end
     end
     if type(GetLocale) == 'function' then
-        local ok, locale = pcall(GetLocale)
-        if ok and not self:IsSecret(locale) then parts[#parts+1] = 'Locale: ' .. tostring(locale) end
+        local success, locale = pcall(GetLocale)
+        if success and not self:IsSecret(locale) then parts[#parts+1] = 'Locale: ' .. tostring(locale) end
     end
     if type(UnitClass) == 'function' then
-        local ok, _, token = pcall(UnitClass, 'player')
-        if ok and not self:IsSecret(token) and type(token) == 'string' then parts[#parts+1] = 'Class: ' .. token end
+        local success, unusedValue, token = pcall(UnitClass, 'player')
+        if success and not self:IsSecret(token) and type(token) == 'string' then parts[#parts+1] = 'Class: ' .. token end
     end
     if kind == 'bug' then
         local technical = self:GetDiagnosticErrorReport(errorIndex)
@@ -273,7 +354,7 @@ function CN:BuildSupportReport(kind, title, description, errorIndex)
             parts[#parts+1] = 'No captured addon error. Recent diagnostic events:'
             local now = type(time) == 'function' and time() or 0
             local rows = {}
-            for _, row in ipairs(self:GetDiagnosticLog()) do
+            for unusedIndex, row in ipairs(self:GetDiagnosticLog()) do
                 if type(row.at) == 'number' and row.at >= now - 300 then rows[#rows+1] = row end
             end
             parts[#parts+1] = self:FormatDiagnosticContext(rows)
@@ -281,72 +362,80 @@ function CN:BuildSupportReport(kind, title, description, errorIndex)
     end
     return table.concat(parts, '\n')
 end
+--- Create or show the support request window and its report/link previews.
 function CN:ShowSupport()
     if not self.supportWindow then
-        local w = CreateFrame('Frame', 'ElvUICharNotesSupport', UIParent)
-        w:SetSize(780, 690)
-        w:SetPoint('CENTER')
+        local supportWindowValue = CreateFrame('Frame', 'ElvUICharNotesSupport', UIParent)
+        supportWindowValue:SetSize(780, 690)
+        supportWindowValue:SetPoint('CENTER')
         -- The main window also uses DIALOG; ensure Support is always above it.
-        w:SetFrameStrata('FULLSCREEN_DIALOG')
-        w:SetFrameLevel(200)
-        w:SetMovable(true)
-        w:EnableMouse(true)
-        w:RegisterForDrag('LeftButton')
-        w:SetScript('OnDragStart', w.StartMoving)
-        w:SetScript('OnDragStop', w.StopMovingOrSizing)
-        w:SetClampedToScreen(true)
-        local bg = w:CreateTexture(nil, 'BACKGROUND')
-        bg:SetTexture('Interface\\Buttons\\WHITE8X8')
-        bg:SetAllPoints()
-        bg:SetVertexColor(.04, .05, .07, 1)
-        w:Hide()
-        self.supportWindow = w
+        supportWindowValue:SetFrameStrata('FULLSCREEN_DIALOG')
+        supportWindowValue:SetFrameLevel(200)
+        supportWindowValue:SetMovable(true)
+        supportWindowValue:EnableMouse(true)
+        supportWindowValue:RegisterForDrag('LeftButton')
+        supportWindowValue:SetScript('OnDragStart', supportWindowValue.StartMoving)
+        supportWindowValue:SetScript('OnDragStop', supportWindowValue.StopMovingOrSizing)
+        supportWindowValue:SetClampedToScreen(true)
+        local background = supportWindowValue:CreateTexture(nil, 'BACKGROUND')
+        background:SetTexture('Interface\\Buttons\\WHITE8X8')
+        background:SetAllPoints()
+        background:SetVertexColor(.04, .05, .07, 1)
+        supportWindowValue:Hide()
+        self.supportWindow = supportWindowValue
         -- Distinct panels for user input, editable report preview, and URL.
-        section(w, -80, 175, 'entry')
-        section(w, -285, 249, 'report')
-        section(w, -539, 75, 'link')
-        text(w, 'CharNotes - ' .. L.SUPPORT .. ' - v' .. tostring(CN.VERSION or ''), 17, -13)
+        section(supportWindowValue, -80, 175, 'entry')
+        section(supportWindowValue, -285, 249, 'report')
+        section(supportWindowValue, -539, 75, 'link')
+        text(supportWindowValue, 'CharNotes - ' .. translations.SUPPORT .. ' - v' .. tostring(CN.VERSION or ''), 17, -13)
         -- Standard close control in the title bar, additionally to the bottom button.
-        local closeX = CreateFrame('Button', nil, w, 'UIPanelCloseButton')
-        closeX:SetPoint('TOPRIGHT', w, 'TOPRIGHT', -4, -3)
-        closeX:SetScript('OnClick', function()
+        local closeX = CreateFrame('Button', nil, supportWindowValue, 'UIPanelCloseButton')
+        closeX:SetPoint('TOPRIGHT', supportWindowValue, 'TOPRIGHT', -4, -3)
+        closeX:SetScript('OnClick',
+            --- Respond to a click.
+            function()
             if CN.LogEvent then CN:LogEvent('UI_BUTTON_CLICKED', 'support-close-x') end
-            w:Hide()
+            supportWindowValue:Hide()
         end)
         local kind, errorIndex = 'bug', 1
-        local titleBox, titleEdit = input(w, 745, 28, false, false, 'entry')
+        local titleBox, titleEdit = input(supportWindowValue, 745, 28, false, false, 'entry')
         titleBox:SetPoint('TOPLEFT', 17, -107)
-        text(w, L.SUPPORT_TITLE, 22, -88)
-        local descriptionBox, descriptionEdit = input(w, 745, 82, true, false, 'entry')
+        text(supportWindowValue, translations.SUPPORT_TITLE, 22, -88)
+        local descriptionBox, descriptionEdit = input(supportWindowValue, 745, 82, true, false, 'entry')
         descriptionBox:SetPoint('TOPLEFT', 17, -166)
-        text(w, L.SUPPORT_DESCRIPTION, 22, -147)
-        local reportBox, reportEdit = input(w, 745, 210, true, false, 'report')
+        text(supportWindowValue, translations.SUPPORT_DESCRIPTION, 22, -147)
+        local reportBox, reportEdit = input(supportWindowValue, 745, 210, true, false, 'report')
         reportBox:SetPoint('TOPLEFT', 17, -317)
-        text(w, L.SUPPORT_REPORT, 22, -294)
-        local linkBox, linkEdit = input(w, 745, 28, false, true, 'link')
+        text(supportWindowValue, translations.SUPPORT_REPORT, 22, -294)
+        local linkBox, linkEdit = input(supportWindowValue, 745, 28, false, true, 'link')
         linkBox:SetPoint('TOPLEFT', 17, -566)
         -- Clicking the link opens a focused, isolated copy field as well.
-        linkEdit:SetScript('OnMouseUp', function(self, button)
+        linkEdit:SetScript('OnMouseUp',
+            --- Handle OnMouseUp from the client by show support copy, get text.
+            ---@param self table Object whose state this operation uses.
+            ---@param button table Button or mouse-button value supplied by the caller.
+            function(self, button)
             if button == 'LeftButton' then
-                CN:ShowSupportCopy(self:GetText(), L.SUPPORT_SELECT_LINK, false)
+                CN:ShowSupportCopy(self:GetText(), translations.SUPPORT_SELECT_LINK, false)
             end
         end)
-        text(w, L.SUPPORT_LINK, 22, -545)
-        local status = text(w, '', 22, -263)
+        text(supportWindowValue, translations.SUPPORT_LINK, 22, -545)
+        local status = text(supportWindowValue, '', 22, -263)
         status:SetWidth(440)
         status:SetJustifyH('LEFT')
-        local hint = text(w, L.SUPPORT_HINT, 17, -603)
+        local hint = text(supportWindowValue, translations.SUPPORT_HINT, 17, -603)
         hint:SetWidth(745)
         hint:SetJustifyH('LEFT')
+        --- Refresh the support window's preview content from the current input fields.
         local function redraw()
             local errors = CN.db and CN.db.diagnosticErrors or {}
             if #errors == 0 then errorIndex = 1 end
             if errorIndex > #errors then errorIndex = #errors end
             if errorIndex < 1 then errorIndex = 1 end
-            local e = errors[errorIndex]
-            if e then
-                status:SetText(L.SUPPORT_LAST_ERROR .. ' ' .. errorIndex .. '/' .. #errors .. ' - ' .. timestamp(e.lastAt) .. ' (x' .. tostring(e.count) .. ')')
-            else status:SetText(L.SUPPORT_NO_ERRORS) end
+            local diagnosticError = errors[errorIndex]
+            if diagnosticError then
+                status:SetText(translations.SUPPORT_LAST_ERROR .. ' ' .. errorIndex .. '/' .. #errors .. ' - ' .. timestamp(diagnosticError.lastAt) .. ' (x' .. tostring(diagnosticError.count) .. ')')
+            else status:SetText(translations.SUPPORT_NO_ERRORS) end
             reportEdit:SetText(CN:BuildSupportReport(kind, titleEdit:GetText(), descriptionEdit:GetText(), errorIndex))
             local link = CN:GetSupportLink(kind, titleEdit:GetText(), descriptionEdit:GetText())
             linkEdit._fixed = link
@@ -354,18 +443,32 @@ function CN:ShowSupport()
             -- Show the beginning of the repository URL rather than its tail.
             if linkEdit.SetCursorPosition then linkEdit:SetCursorPosition(0) end
         end
+        --- Change the active support request type and update the corresponding input and preview state.
+        ---@param newKind string New support category to select.
         local function change(newKind)
             kind = newKind
             redraw()
         end
-        action(w, L.SUPPORT_BUG, 17, -43, 190, function() change('bug') end)
-        action(w, L.SUPPORT_FEATURE, 215, -43, 190, function() change('feature') end)
-        action(w, L.SUPPORT_FEEDBACK, 413, -43, 190, function() change('feedback') end)
-        action(w, L.SUPPORT_PREVIOUS, 488, -254, 90, function() errorIndex = errorIndex - 1; redraw() end)
-        action(w, L.SUPPORT_NEXT, 585, -254, 82, function() errorIndex = errorIndex + 1; redraw() end)
+        action(supportWindowValue, translations.SUPPORT_BUG, 17, -43, 190,
+            --- Execute the registered callback.
+            function() change('bug') end)
+        action(supportWindowValue, translations.SUPPORT_FEATURE, 215, -43, 190,
+            --- Execute the registered callback.
+            function() change('feature') end)
+        action(supportWindowValue, translations.SUPPORT_FEEDBACK, 413, -43, 190,
+            --- Execute the registered callback.
+            function() change('feedback') end)
+        action(supportWindowValue, translations.SUPPORT_PREVIOUS, 488, -254, 90,
+            --- Execute the registered callback.
+            function() errorIndex = errorIndex - 1; redraw() end)
+        action(supportWindowValue, translations.SUPPORT_NEXT, 585, -254, 82,
+            --- Execute the registered callback.
+            function() errorIndex = errorIndex + 1; redraw() end)
         local confirm = false
-        action(w, L.SUPPORT_CLEAR_SHORT or L.SUPPORT_CLEAR, 674, -254, 89, function()
-            if not confirm then confirm = true; status:SetText(L.SUPPORT_CLEAR_CONFIRM); return end
+        action(supportWindowValue, translations.SUPPORT_CLEAR_SHORT or translations.SUPPORT_CLEAR, 674, -254, 89,
+            --- Execute the registered callback by clear diagnostic log.
+            function()
+            if not confirm then confirm = true; status:SetText(translations.SUPPORT_CLEAR_CONFIRM); return end
             confirm = false
             CN:ClearDiagnosticLog()
             errorIndex = 1
@@ -373,21 +476,34 @@ function CN:ShowSupport()
         end)
         titleEdit:HookScript('OnTextChanged', redraw)
         descriptionEdit:HookScript('OnTextChanged', redraw)
-        action(w, L.SUPPORT_SELECT_LINK, 17, -638, 140, function()
-            CN:ShowSupportCopy(linkEdit:GetText(), L.SUPPORT_SELECT_LINK, false)
+        action(supportWindowValue, translations.SUPPORT_SELECT_LINK, 17, -638, 140,
+            --- Execute the registered callback by show support copy.
+            function()
+            CN:ShowSupportCopy(linkEdit:GetText(), translations.SUPPORT_SELECT_LINK, false)
         end)
-        action(w, L.SUPPORT_SELECT_REPORT, 163, -638, 150, function()
-            CN:ShowSupportCopy(reportEdit:GetText(), L.SUPPORT_SELECT_REPORT, true)
+        action(supportWindowValue, translations.SUPPORT_SELECT_REPORT, 163, -638, 150,
+            --- Execute the registered callback by show support copy.
+            function()
+            CN:ShowSupportCopy(reportEdit:GetText(), translations.SUPPORT_SELECT_REPORT, true)
         end)
-        action(w, L.SUPPORT_SELECT_ALL, 319, -638, 134, function()
+        action(supportWindowValue, translations.SUPPORT_SELECT_ALL, 319, -638, 134,
+            --- Execute the registered callback by build support report, show support copy.
+            function()
             local all = linkEdit:GetText() .. '\n\n' .. CN:BuildSupportReport(kind, titleEdit:GetText(), descriptionEdit:GetText(), errorIndex)
-            CN:ShowSupportCopy(all, L.SUPPORT_SELECT_ALL, true)
+            CN:ShowSupportCopy(all, translations.SUPPORT_SELECT_ALL, true)
         end)
-        action(w, L.SUPPORT_CLOSE, 619, -638, 144, function() w:Hide() end)
-        w:SetScript('OnHide', function()
+        action(supportWindowValue, translations.SUPPORT_CLOSE, 619, -638, 144,
+            --- Execute the registered callback.
+            function() supportWindowValue:Hide() end)
+        supportWindowValue:SetScript('OnHide',
+            --- Handle the window being hidden by hide.
+            function()
             if CN.supportCopyWindow then CN.supportCopyWindow:Hide() end
         end)
-        w:SetScript('OnShow', function(self)
+        supportWindowValue:SetScript('OnShow',
+            --- Refresh or initialize state when the window is shown by set scale.
+            ---@param self table Object whose state this operation uses.
+            function(self)
             self:SetScale(math.min(1, (UIParent:GetWidth() - 20) / 800, (UIParent:GetHeight() - 20) / 710))
             redraw()
         end)

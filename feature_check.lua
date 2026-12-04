@@ -1,26 +1,64 @@
 local eventFilters = {}
 local ignored = {}
 
+--- Create a mock client frame with the methods required by this test.
+---@return table result Result of the operation.
 local function frame()
   return {
-    RegisterEvent = function() end,
-    SetScript = function() end,
+    RegisterEvent =
+        --- Provide an intentionally empty callback for the mocked client.
+        function() end,
+    SetScript =
+        --- Provide an intentionally empty callback for the mocked client.
+        function() end,
   }
 end
 
 CreateFrame = frame
 SlashCmdList = {}
-GetLocale = function() return 'enUS' end
-GetNormalizedRealmName = function() return 'Moon Guard' end
-time = function() return 1000 end
-DEFAULT_CHAT_FRAME = {AddMessage = function() end}
-ChatFrame_AddMessageEventFilter = function(event, filter) eventFilters[event] = filter end
-C_Timer = {After = function(_, callback) callback() end}
+GetLocale =
+    --- Execute the registered callback; return `'enUS'`.
+    ---@return string text Returns `'enUS'`.
+    function() return 'enUS' end
+GetNormalizedRealmName =
+    --- Execute the registered callback; return `'Moon Guard'`.
+    ---@return string text Returns `'Moon Guard'`.
+    function() return 'Moon Guard' end
+time =
+    --- Execute the registered callback; return `1000`.
+    ---@return number count Returns `1000`.
+    function() return 1000 end
+DEFAULT_CHAT_FRAME = {AddMessage =
+    --- Provide an intentionally empty callback for the mocked client.
+    function() end}
+ChatFrame_AddMessageEventFilter =
+    --- Execute the registered callback.
+    ---@param event string Event identifier.
+    ---@param filter any Filter supplied to this operation.
+    function(event, filter) eventFilters[event] = filter end
+C_Timer = {After =
+    --- Execute the registered callback.
+    ---@param unusedArgument any Callback argument intentionally not used.
+    ---@param callback function Action invoked by the surrounding operation.
+    function(unusedArgument, callback) callback() end}
 C_FriendList = {
-  GetNumIgnores = function() return #ignored end,
-  GetIgnoreName = function(index) return ignored[index] end,
-  AddIgnore = function(name) ignored[#ignored + 1] = name end,
-  DelIgnore = function(name)
+  GetNumIgnores =
+      --- Execute the registered callback; return `#ignored`.
+      ---@return number count Returns `#ignored`.
+      function() return #ignored end,
+  GetIgnoreName =
+      --- Execute the registered callback; return `ignored[index]`.
+      ---@param index number Index of the selected list entry.
+      ---@return any result Returns `ignored[index]`.
+      function(index) return ignored[index] end,
+  AddIgnore =
+      --- Execute the registered callback.
+      ---@param name string Character or object name used by this operation.
+      function(name) ignored[#ignored + 1] = name end,
+  DelIgnore =
+      --- Execute the registered callback.
+      ---@param name string Character or object name used by this operation.
+      function(name)
     for index = #ignored, 1, -1 do
       if ignored[index] == name then table.remove(ignored, index) end
     end
